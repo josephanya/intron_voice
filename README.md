@@ -38,6 +38,30 @@ Do not ship mobile or web applications with long-lived API keys embedded in the
 client. Production applications should use a backend token broker and provide
 short-lived credentials with `IntronTokenProvider`.
 
+## Authentication
+
+`IntronClientConfig` requires either a non-empty static API key or an
+`IntronTokenProvider`. Static keys are trimmed and are intended for development
+or trusted server-side environments. Token providers are called each time the
+client resolves authorization headers, which supports short-lived production
+tokens.
+
+The SDK always formats credentials as an exact bearer header:
+
+```text
+Authorization: Bearer <token>
+```
+
+Configuration strings, SDK exception strings, and SDK logging helpers redact
+credentials before exposing diagnostics.
+
+## Errors
+
+HTTP failures are mapped to typed exceptions with safe metadata: status code,
+server error code, retry-after duration, request identifier, and retryability.
+Authentication failures, rate limits, protocol errors, timeouts, transport
+failures, cancellation, and generic API errors use distinct exception types.
+
 ## Development
 
 Run the local validation suite before committing changes:

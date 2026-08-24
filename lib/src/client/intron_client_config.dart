@@ -1,18 +1,28 @@
 import '../auth/intron_token_provider.dart';
+import '../errors/intron_exceptions.dart';
 
 /// Configuration shared by Intron Voice API clients.
 class IntronClientConfig {
   /// Creates an Intron Voice client configuration.
   IntronClientConfig({
-    this.apiKey,
+    String? apiKey,
     this.tokenProvider,
     Uri? apiBaseUrl,
     Uri? websocketBaseUrl,
     this.connectTimeout = const Duration(seconds: 10),
     this.requestTimeout = const Duration(seconds: 30),
     this.receiveTimeout = const Duration(seconds: 30),
-  })  : apiBaseUrl = apiBaseUrl ?? defaultApiBaseUrl,
-        websocketBaseUrl = websocketBaseUrl ?? defaultWebSocketBaseUrl;
+  })  : apiKey = _normalizeApiKey(apiKey),
+        apiBaseUrl = _normalizeBaseUrl(apiBaseUrl ?? defaultApiBaseUrl),
+        websocketBaseUrl = _normalizeBaseUrl(
+          websocketBaseUrl ?? defaultWebSocketBaseUrl,
+        ) {
+    if (this.apiKey == null && tokenProvider == null) {
+      throw const IntronAuthenticationException(
+        'Provide a non-empty API key or a token provider.',
+      );
+    }
+  }
 
   /// Default REST API base URL for Intron Voice.
   static final Uri defaultApiBaseUrl = Uri.parse(
@@ -56,5 +66,19 @@ class IntronClientConfig {
         'requestTimeout: $requestTimeout, '
         'receiveTimeout: $receiveTimeout'
         ')';
+  }
+
+  static String? _normalizeApiKey(String? apiKey) {
+    final trimmed = apiKey?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return null;
+    }
+
+    return trimmed;
+  }
+
+  static Uri _normalizeBaseUrl(Uri url) {
+    final path = url.path.replaceFirst(RegExp(r'/+$'), '');
+    return url.replace(path: path);
   }
 }

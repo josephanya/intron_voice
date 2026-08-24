@@ -1,3 +1,4 @@
+import '../errors/intron_exceptions.dart';
 import '../logging/intron_logger.dart';
 import '../transport/intron_http_transport.dart';
 import '../transport/intron_web_socket_transport.dart';
@@ -30,6 +31,22 @@ class IntronClient {
 
   /// Optional logger with secret redaction applied.
   final IntronLogger? logger;
+
+  /// Resolves bearer authentication headers for the next API request.
+  Future<Map<String, String>> resolveAuthorizationHeaders() async {
+    final tokenProvider = config.tokenProvider;
+    final token = tokenProvider == null
+        ? config.apiKey
+        : (await tokenProvider.resolveToken()).trim();
+
+    if (token == null || token.isEmpty) {
+      throw const IntronAuthenticationException(
+        'Authentication resolved to an empty token.',
+      );
+    }
+
+    return <String, String>{'Authorization': 'Bearer $token'};
+  }
 
   /// Releases resources owned by this client.
   Future<void> dispose() async {}

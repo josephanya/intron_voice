@@ -4,3 +4,5 @@
 * Add initial public client, configuration, authentication, transport, logging,
   clock, upload-source, and typed exception primitives.
 * Add CI and Phase 0 contract tests.
+* Add Phase 1 configuration validation, bearer authentication resolution, URL
+    normalization, safe error mapping, and redaction tests.
