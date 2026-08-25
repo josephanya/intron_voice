@@ -1110,6 +1110,323 @@ void main() {
     );
   });
 
+  test('TTS generate builds documented JSON body and parses audio path',
+      () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{
+            'processing_status': 'TTS_TEXT_AUDIO_GENERATED',
+            'audio_path': 'https://example.test/audio.wav',
+            'audio_duration_in_seconds': 3,
+          },
+          'message': 'text status found',
+          'status': 'Ok',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final result = await client.generateSpeech(
+      request: const TtsRequest(
+        text: 'hello world',
+        voice: TtsVoiceConfig(
+          language: 'en',
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+          outputFormat: TtsOutputAudioFormat.wav,
+        ),
+      ),
+    );
+
+    expect(result.status, TtsProcessingStatus.textAudioGenerated);
+    expect(result.audioPath, 'https://example.test/audio.wav');
+    expect(result.duration, const Duration(seconds: 3));
+    final request = transport.requests.single;
+    expect(request.method, IntronHttpMethod.post);
+    expect(
+      request.url.toString(),
+      'https://infer.voice.intron.io/tts/v1/generate',
+    );
+    expect(request.headers['Authorization'], 'Bearer test-development-key');
+    expect(
+      jsonDecode(utf8.decode(request.body!)),
+      <String, Object?>{
+        'text': 'hello world',
+        'voice_language': 'en',
+        'voice_accent': 'swahili',
+        'voice_gender': 'female',
+        'output_audio_format': 'wav',
+      },
+    );
+  });
+
+  test('TTS generate can represent direct downloaded audio bytes', () async {
+    final audioBytes = Uint8List.fromList(<int>[1, 2, 3, 4]);
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        IntronHttpResponse(
+          statusCode: 200,
+          headers: const <String, String>{'Content-Type': 'audio/wav'},
+          body: audioBytes,
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final result = await client.generateSpeech(
+      request: const TtsRequest(
+        text: 'hello world',
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+
+    expect(result.status, TtsProcessingStatus.textAudioGenerated);
+    expect(result.audioBytes, audioBytes);
+    expect(result.audioPath, isNull);
+  });
+
+  test('TTS generate preserves 503 text id for queued continuation', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{
+            'data': <String, Object?>{'text_id': 'text-123'},
+            'message': 'processing time-out',
+          },
+          statusCode: 503,
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final result = await client.generateSpeech(
+      request: const TtsRequest(
+        text: 'hello world',
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+
+    expect(result.textId, 'text-123');
+    expect(result.status, TtsProcessingStatus.textAudioProcessing);
+  });
+
+  test('TTS enqueue parses queued text id', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'text_id': 'text-123'},
+          'message': 'tts text queued for processing',
+          'status': 'Ok',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final job = await client.enqueueSpeech(
+      request: const TtsRequest(
+        text: 'hello world',
+        voice: TtsVoiceConfig(
+          language: 'en',
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+          outputFormat: TtsOutputAudioFormat.opus,
+        ),
+      ),
+    );
+
+    expect(job.textId, 'text-123');
+    final request = transport.requests.single;
+    expect(
+      request.url.toString(),
+      'https://infer.voice.intron.io/tts/v1/enqueue',
+    );
+    expect(
+      jsonDecode(utf8.decode(request.body!)),
+      containsPair('output_audio_format', 'opus'),
+    );
+  });
+
+  test('TTS status parses generated audio metadata', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{
+            'data': <String, Object?>{
+              'text_id': 'text-123',
+              'processing_status': 'TTS_TEXT_AUDIO_GENERATED',
+              'audio_path': 'https://example.test/audio.opus',
+              'audio_duration_in_seconds': 2.5,
+            },
+          },
+          headers: const <String, String>{'Retry-After': '4'},
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final status = await client.getTtsStatus('text-123');
+
+    expect(status.textId, 'text-123');
+    expect(status.status, TtsProcessingStatus.textAudioGenerated);
+    expect(status.audioPath, 'https://example.test/audio.opus');
+    expect(status.duration, const Duration(milliseconds: 2500));
+    expect(status.metadata.retryAfter, const Duration(seconds: 4));
+    expect(
+      transport.requests.single.url.toString(),
+      'https://infer.voice.intron.io/tts/v1/status/text-123',
+    );
+  });
+
+  test('TTS polling returns generated audio after transitions', () async {
+    final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'text_id': 'text-123',
+          'processing_status': 'TTS_TEXT_AUDIO_QUEUED',
+        }),
+        _jsonResponse(<String, Object?>{
+          'text_id': 'text-123',
+          'processing_status': 'TTS_TEXT_AUDIO_PROCESSING',
+        }),
+        _jsonResponse(<String, Object?>{
+          'text_id': 'text-123',
+          'processing_status': 'TTS_TEXT_AUDIO_GENERATED',
+          'audio_path': 'https://example.test/audio.wav',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport, clock: clock);
+    final statuses = <TtsProcessingStatus>[];
+
+    final result = await client.waitForSpeech(
+      textId: 'text-123',
+      pollingInterval: const Duration(seconds: 1),
+      timeout: const Duration(seconds: 5),
+      onStatus: (status) => statuses.add(status.status),
+    );
+
+    expect(result.status, TtsProcessingStatus.textAudioGenerated);
+    expect(result.audioPath, 'https://example.test/audio.wav');
+    expect(statuses, const <TtsProcessingStatus>[
+      TtsProcessingStatus.textAudioQueued,
+      TtsProcessingStatus.textAudioProcessing,
+      TtsProcessingStatus.textAudioGenerated,
+    ]);
+    expect(clock.delays, const <Duration>[
+      Duration(seconds: 1),
+      Duration(seconds: 1),
+    ]);
+  });
+
+  test('TTS failed processing is typed', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'text_id': 'text-123',
+          'processing_status': 'TTS_TEXT_AUDIO_PROCESSING_FAILED',
+          'failure_message': 'Voice could not be generated.',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    await expectLater(
+      client.waitForSpeech(textId: 'text-123'),
+      throwsA(
+        isA<TtsProcessingFailedException>()
+            .having((error) => error.textId, 'textId', 'text-123')
+            .having(
+              (error) => error.message,
+              'message',
+              'Voice could not be generated.',
+            ),
+      ),
+    );
+  });
+
+  test('TTS validation rejects invalid text and voice fields', () {
+    final transport = _RecordingHttpTransport(responses: const <Object>[]);
+    final client = _sdkClient(transport);
+
+    expect(
+      () => client.generateSpeech(
+        request: TtsRequest(
+          text: 'a' * 4097,
+          voice: const TtsVoiceConfig(
+            accent: 'swahili',
+            gender: TtsVoiceGender.female,
+          ),
+        ),
+      ),
+      throwsA(isA<IntronProtocolException>()),
+    );
+    expect(
+      () => client.enqueueSpeech(
+        request: const TtsRequest(
+          text: 'hello',
+          voice: TtsVoiceConfig(
+            language: ' ',
+            accent: 'swahili',
+            gender: TtsVoiceGender.female,
+          ),
+        ),
+      ),
+      throwsA(isA<IntronProtocolException>()),
+    );
+    expect(
+      () => client.enqueueSpeech(
+        request: const TtsRequest(
+          text: 'hello',
+          voice: TtsVoiceConfig(
+            accent: ' ',
+            gender: TtsVoiceGender.female,
+          ),
+        ),
+      ),
+      throwsA(isA<IntronProtocolException>()),
+    );
+    expect(transport.requests, isEmpty);
+  });
+
+  test('TTS HTTP errors map through typed SDK errors', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{'message': 'Invalid text voice accent'},
+          statusCode: 400,
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    await expectLater(
+      client.generateSpeech(
+        request: const TtsRequest(
+          text: 'hello',
+          voice: TtsVoiceConfig(
+            accent: 'unknown',
+            gender: TtsVoiceGender.female,
+          ),
+        ),
+      ),
+      throwsA(
+        isA<IntronProtocolException>().having(
+          (error) => error.message,
+          'message',
+          'Invalid text voice accent',
+        ),
+      ),
+    );
+  });
+
   test('retry-after is honored for rate-limited requests', () async {
     final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
     final transport = _RecordingHttpTransport(

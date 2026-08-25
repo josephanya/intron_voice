@@ -4,6 +4,8 @@ import '../stt/intron_stt_client.dart';
 import '../stt/intron_stt_streaming_client.dart';
 import '../stt/stt_file_models.dart';
 import '../stt/stt_streaming_models.dart';
+import '../tts/intron_tts_client.dart';
+import '../tts/tts_models.dart';
 import '../transport/intron_http_transport.dart';
 import '../transport/intron_http_client.dart';
 import '../transport/intron_web_socket_transport.dart';
@@ -77,6 +79,27 @@ class IntronClient {
     );
   }
 
+  /// Creates a TTS client for text-to-speech APIs.
+  IntronTtsClient get tts {
+    final transport = httpTransport;
+    if (transport == null) {
+      throw const IntronProtocolException(
+        'An HTTP transport is required to use TTS APIs.',
+      );
+    }
+
+    return IntronTtsClient(
+      httpClient: IntronHttpClient(
+        config: config,
+        transport: transport,
+        clock: clock,
+        authorizationHeaders: resolveAuthorizationHeaders,
+        logger: logger,
+      ),
+      clock: clock,
+    );
+  }
+
   /// Uploads an audio file for asynchronous transcription.
   Future<SttJob> uploadAudioFile({
     required SttAudioFile audioFile,
@@ -130,6 +153,56 @@ class IntronClient {
       pollingInterval: pollingInterval,
       timeout: timeout,
       structuredPostProcessing: structuredPostProcessing,
+      onStatus: onStatus,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Generates speech synchronously for [request].
+  Future<TtsGenerationResult> generateSpeech({
+    required TtsRequest request,
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return tts.generateSpeech(
+      request: request,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Queues speech generation for [request].
+  Future<TtsJob> enqueueSpeech({
+    required TtsRequest request,
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return tts.enqueueSpeech(
+      request: request,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Gets the current status for a queued TTS job.
+  Future<TtsJobStatus> getTtsStatus(
+    String textId, {
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return tts.getTtsStatus(
+      textId,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Waits until queued TTS generation reaches a terminal state.
+  Future<TtsJobStatus> waitForSpeech({
+    required String textId,
+    Duration pollingInterval = const Duration(seconds: 2),
+    Duration timeout = const Duration(minutes: 10),
+    TtsStatusCallback? onStatus,
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return tts.waitForSpeech(
+      textId: textId,
+      pollingInterval: pollingInterval,
+      timeout: timeout,
       onStatus: onStatus,
       cancellationToken: cancellationToken,
     );
