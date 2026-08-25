@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../errors/intron_exceptions.dart';
+import '../intron_voice_catalog.dart';
 
 /// Voice gender values supported by TTS REST APIs.
 enum TtsVoiceGender {
@@ -92,6 +93,21 @@ class TtsVoiceConfig {
     this.language = 'en',
     this.outputFormat = TtsOutputAudioFormat.wav,
   });
+
+  /// Creates a TTS voice configuration from catalog values.
+  factory TtsVoiceConfig.fromCatalog({
+    required IntronLanguage language,
+    required TtsVoiceAccent accent,
+    required TtsVoiceGender gender,
+    TtsOutputAudioFormat outputFormat = TtsOutputAudioFormat.wav,
+  }) {
+    return TtsVoiceConfig(
+      language: language.code,
+      accent: accent.value,
+      gender: gender,
+      outputFormat: outputFormat,
+    );
+  }
 
   /// Input text language code.
   final String language;

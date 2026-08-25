@@ -1,172 +1,335 @@
 # Intron Voice Dart SDK
 
-`intron_voice` is a standalone Dart package that will expose typed primitives
-for the Intron Voice API. The package is designed for Flutter and server-side
-Dart applications, but it does not own microphone capture, audio playback,
-patient data storage, or application UI.
+`intron_voice` is a standalone Dart SDK for the Intron Voice API. It provides
+typed request, response, streaming, cancellation, retry, and error primitives for
+Flutter and server-side Dart applications. The package does not own microphone
+capture or audio playback.
 
-This repository currently includes the public package contract, typed
-authentication and error primitives, injectable transport interfaces, shared HTTP
-retry/cancellation behavior, and asynchronous and synchronous STT file
-transcription APIs, plus WebSocket STT streaming.
+Official API documentation is available at https://docs.voice.intron.io/.
 
 ## Installation
 
-Add the package to a Dart or Flutter project once it is published, or depend on
-this repository during local development.
+Add the package after publication, or depend on this repository during local
+development.
 
 ```yaml
 dependencies:
-	intron_voice: ^0.0.1
+  intron_voice: ^0.0.1
 ```
-
-## Basic Construction
-
-```dart
-import 'package:intron_voice/intron_voice.dart';
-
-void main() {
-	final client = IntronClient(
-		config: IntronClientConfig(apiKey: 'development-api-key'),
-	);
-
-	client.dispose();
-}
-```
-
-Do not ship mobile or web applications with long-lived API keys embedded in the
-client. Production applications should use a backend token broker and provide
-short-lived credentials with `IntronTokenProvider`.
 
 ## Authentication
 
-`IntronClientConfig` requires either a non-empty static API key or an
-`IntronTokenProvider`. Static keys are trimmed and are intended for development
-or trusted server-side environments. Token providers are called each time the
-client resolves authorization headers, which supports short-lived production
-tokens.
-
-The SDK always formats credentials as an exact bearer header:
+Create an `IntronClient` with either a static API key or an
+`IntronTokenProvider`. The SDK formats credentials as:
 
 ```text
 Authorization: Bearer <token>
 ```
 
-Configuration strings, SDK exception strings, and SDK logging helpers redact
-credentials before exposing diagnostics.
-
-## Errors
-
-HTTP failures are mapped to typed exceptions with safe metadata: status code,
-server error code, retry-after duration, request identifier, and retryability.
-Authentication failures, rate limits, protocol errors, timeouts, transport
-failures, cancellation, and generic API errors use distinct exception types.
-
-## HTTP Transport
-
-`IntronHttpClient` is a transport-independent REST helper for later STT and TTS
-API phases. It accepts an injected `IntronHttpTransport`, resolves bearer
-authentication, sends JSON and multipart requests, maps HTTP failures into typed
-exceptions, and applies bounded retry behavior for temporary failures.
-
-Retries are limited by `IntronRetryPolicy`. Idempotent requests may retry
-temporary connection failures, HTTP 408, HTTP 429, and HTTP 502/503/504.
-Non-idempotent requests are not retried unless explicitly configured. Callers can
-cancel retry waiting with `IntronCancellationTokenSource`.
-
-## Asynchronous STT File Transcription
-
-Use `uploadAudioFile` to queue a supported audio file, `getFileStatus` to read
-the current server status, and `waitForTranscription` to poll until the file is
-transcribed or fails. The SDK validates documented audio extensions and sends
-the required multipart fields `audio_file_name` and `audio_file_blob`.
+Static keys are useful for local development and trusted server processes. Do
+not embed long-lived API keys in mobile or web apps. Production apps should call
+your backend token broker, then provide short-lived credentials through an
+`IntronTokenProvider`.
 
 ```dart
-import 'package:intron_voice/intron_voice.dart';
+final client = IntronClient(
+  config: IntronClientConfig(tokenProvider: MyTokenProvider()),
+  httpTransport: myHttpTransport,
+  webSocketTransport: myWebSocketTransport,
+);
+```
 
-Future<void> transcribeVisit(
-	IntronHttpTransport transport,
-	IntronFileUploadSource source,
-) async {
-	final client = IntronClient(
-		config: IntronClientConfig(tokenProvider: MyTokenProvider()),
-		httpTransport: transport,
-	);
-
-	final job = await client.uploadAudioFile(
-		audioFile: SttAudioFile(source),
-		options: const SttUploadOptions(language: 'en'),
-	);
-
-	final result = await client.waitForTranscription(
-		fileId: job.fileId,
-		pollingInterval: const Duration(seconds: 2),
-		timeout: const Duration(minutes: 30),
-	);
-
-	print(result.transcript);
+```dart
+final class MyTokenProvider implements IntronTokenProvider {
+  @override
+  Future<String> resolveToken() async {
+    final token = await fetchShortLivedTokenFromYourBackend();
+    return token;
+  }
 }
 ```
 
-Default uploads request transcription only. Documented post-processing fields can
-be enabled explicitly through `SttUploadOptions`, and status polling can request
-structured post-processing results with `structuredPostProcessing: true`.
+Configuration strings, exceptions, and logging helpers redact credentials before
+exposing diagnostics.
 
-## Synchronous STT File Transcription
+## Languages And Voices
 
-Use `transcribeAudioFileSync` when the source audio is 120 seconds or less and a
-single request/response flow is appropriate. When the duration is known, pass it
-to `SttAudioFile`; the SDK rejects values over the documented sync limit before
-sending a request.
+The SDK includes catalog helpers for documented language codes and voice values.
+The authoritative lists remain the public documentation and may change before an
+SDK release:
+
+- STT languages: https://docs.voice.intron.io/docs/stt/supported-languages
+- TTS languages and accents: https://docs.voice.intron.io/docs/tts/supported-languages-and-accents
+
+Use the catalog constants where they fit, or pass raw documented strings when the
+service adds a value before the SDK catalog is updated.
+
+```dart
+final sttOptions = SttUploadOptions.forLanguage(IntronLanguage.swahili);
+
+final voice = TtsVoiceConfig.fromCatalog(
+  language: IntronLanguage.english,
+  accent: TtsVoiceAccent.swahili,
+  gender: TtsVoiceGender.female,
+  outputFormat: TtsOutputAudioFormat.opus,
+);
+```
+
+## STT Examples
+
+### Synchronous File Transcription
+
+Use `transcribeAudioFileSync` for audio of 120 seconds or less when a single
+request/response flow is appropriate.
 
 ```dart
 final result = await client.transcribeAudioFileSync(
-	audioFile: SttAudioFile(
-		source,
-		duration: const Duration(seconds: 90),
-	),
-	options: const SttUploadOptions(
-		language: 'en',
-		enableDiarization: true,
-	),
+  audioFile: SttAudioFile(
+    audioSource,
+    duration: const Duration(seconds: 90),
+  ),
+  options: SttUploadOptions.forLanguage(
+    IntronLanguage.english,
+    enableDiarization: true,
+  ),
 );
 
 print(result.transcript);
 ```
 
-If the service returns HTTP 503 after queueing the file, the SDK returns a typed
-`SttResult` with `continuationFileId` set. Use that ID with `getFileStatus` or
-`waitForTranscription` to continue through the asynchronous status endpoint.
+If the service returns HTTP 503 after queueing work, the SDK preserves the
+continuation file ID on `SttResult.continuationFileId` so you can continue with
+status polling.
 
-## Streaming STT Transcription
+### Asynchronous File Transcription
 
-Use `startStreamingTranscription` with an injected `IntronWebSocketTransport` to
-stream PCM16 little-endian audio to the documented WebSocket endpoint. Audio
-chunks must match the configured sample rate and channel count, and each chunk
-must be between 1 KB and 32 KB.
+Use `uploadAudioFile`, `getFileStatus`, and `waitForTranscription` for longer
+audio or when queueing is preferred.
+
+```dart
+final job = await client.uploadAudioFile(
+  audioFile: SttAudioFile(audioSource),
+  options: SttUploadOptions.forLanguage(IntronLanguage.swahili),
+);
+
+final result = await client.waitForTranscription(
+  fileId: job.fileId,
+  pollingInterval: const Duration(seconds: 2),
+  timeout: const Duration(minutes: 30),
+);
+
+print(result.transcript);
+```
+
+Uploads validate supported extensions and send the documented multipart fields
+`audio_file_name` and `audio_file_blob`.
+
+### Streaming STT
+
+Streaming STT accepts externally supplied PCM16 little-endian audio chunks. The
+SDK does not capture microphone audio; your app owns capture and chunking.
 
 ```dart
 final session = await client.startStreamingTranscription(
-	audioStream: pcmAudioChunks,
-	options: const SttStreamingOptions(
-		sampleRate: 16000,
-		bitDepth: 16,
-		channels: 1,
-		language: 'en',
-	),
+  audioStream: pcmAudioChunks,
+  options: SttStreamingOptions.forLanguage(
+    IntronLanguage.english,
+    sampleRate: 16000,
+    bitDepth: 16,
+    channels: 1,
+  ),
 );
 
-await for (final event in session.transcriptEvents) {
-	if (event.isFinal) {
-		print(event.text);
-	}
+await for (final transcript in session.transcriptEvents) {
+  if (transcript.isFinal) {
+    print(transcript.text);
+  }
 }
 ```
 
-The SDK waits for `SESSION_CREATED` before sending audio, assigns sequential
-`ack_id` values, sends `COMMIT` when the audio stream ends, and exposes both
-typed transcript events and lower-level streaming events. Dispose the session or
-cancel the supplied token to close the WebSocket deterministically.
+The SDK waits for `SESSION_CREATED`, sends `INPUT_AUDIO_CHUNK` with sequential
+`ack_id` values, and sends `COMMIT` when the audio stream ends.
+
+## TTS Examples
+
+### Synchronous TTS
+
+Use `generateSpeech` for text up to the documented 4096 character limit when a
+single request/response flow is appropriate.
+
+```dart
+final result = await client.generateSpeech(
+  request: TtsRequest(
+    text: 'Hello from Intron Voice.',
+    voice: TtsVoiceConfig.fromCatalog(
+      language: IntronLanguage.english,
+      accent: TtsVoiceAccent.swahili,
+      gender: TtsVoiceGender.female,
+    ),
+  ),
+);
+
+print(result.audioPath);
+```
+
+### Queued TTS
+
+Use `enqueueSpeech` and `waitForSpeech` when queueing is preferred.
+
+```dart
+final job = await client.enqueueSpeech(
+  request: TtsRequest(
+    text: 'Queue this text for synthesis.',
+    voice: TtsVoiceConfig.fromCatalog(
+      language: IntronLanguage.english,
+      accent: TtsVoiceAccent.swahili,
+      gender: TtsVoiceGender.female,
+      outputFormat: TtsOutputAudioFormat.opus,
+    ),
+  ),
+);
+
+final status = await client.waitForSpeech(textId: job.textId);
+print(status.audioPath);
+```
+
+### Streaming TTS
+
+Streaming TTS accepts text chunks between 10 and 100 characters. The caller asks
+for generated audio chunks with `fetchAudioChunk` and can listen for decoded
+audio bytes.
+
+```dart
+final session = await client.startStreamingSpeech(
+  textStream: Stream<String>.fromIterable(<String>[
+    'This is the first text chunk.',
+    'This is the second text chunk.',
+  ]),
+  options: TtsStreamingOptions(
+    voice: TtsVoiceConfig.fromCatalog(
+      language: IntronLanguage.english,
+      accent: TtsVoiceAccent.swahili,
+      gender: TtsVoiceGender.female,
+    ),
+  ),
+);
+
+session.fetchAudioChunk(1);
+
+await for (final audio in session.audioChunkEvents) {
+  playOrStore(audio.audioBytes);
+}
+```
+
+The SDK sends `INPUT_TEXT_CHUNK`, `FETCH_AUDIO_CHUNK`, and `COMMIT` messages
+using the documented WebSocket protocol.
+
+## Streaming Lifecycle And Reconnection
+
+STT and TTS streaming sessions expose:
+
+- `events` for low-level typed protocol events.
+- `stateEvents` for lifecycle transitions.
+- `done` for deterministic shutdown.
+- `dispose()` to close local resources and the WebSocket.
+
+The service documents a 300 second maximum WebSocket session lifetime and a 60
+second idle gap. The SDK rolls streaming sessions over before the 300 second
+limit by default, commits the old session, opens a new WebSocket, resets `ack_id`
+values, and preserves pending input that has not yet been accepted by the server.
+
+## Supported Formats And Limits
+
+STT file uploads currently validate these extensions: `.wav`, `.mp3`, `.mp4`,
+`.m4a`, `.ogg`, `.webm`, and `.flac`. Synchronous STT validates the documented
+120 second maximum when the caller supplies duration metadata.
+
+Streaming STT expects PCM16 little-endian audio chunks between 1 KB and 32 KB.
+TTS output formats are `wav` and `opus`. TTS text generation accepts up to 4096
+characters for REST calls, while streaming TTS chunks must be 10 to 100
+characters.
+
+## Rate Limits
+
+The public TTS generate documentation currently lists 30 requests per minute and
+includes `Retry-After` guidance. SDK REST responses preserve safe rate-limit
+metadata such as `retryAfter`, request IDs, server error codes, and retryability
+on typed exceptions or response metadata. Check the official docs for current
+endpoint-specific limits before changing production traffic patterns.
+
+## Cancellation And Disposal
+
+Use `IntronCancellationTokenSource` to cancel long-running REST polling,
+uploads, retry waits, and streaming sessions.
+
+```dart
+final cancellation = IntronCancellationTokenSource();
+
+final future = client.waitForTranscription(
+  fileId: fileId,
+  cancellationToken: cancellation.token,
+);
+
+cancellation.cancel();
+await future;
+```
+
+Always call `dispose()` on streaming sessions that you stop early, and call
+`client.dispose()` when your application no longer needs the client.
+
+## Error Handling
+
+Catch `IntronApiException` for safe SDK errors, or catch narrower types such as
+`IntronAuthenticationException`, `IntronRateLimitException`,
+`IntronRequestCancelledException`, `IntronProtocolException`, and
+`IntronTransportException`.
+
+```dart
+try {
+  final result = await client.generateSpeech(request: request);
+  print(result.audioPath);
+} on IntronRateLimitException catch (error) {
+  scheduleRetryAfter(error.retryAfter);
+} on IntronApiException catch (error) {
+  logSafeSdkError(error.message, requestId: error.requestId);
+}
+```
+
+## Privacy Considerations
+
+Do not log bearer tokens, patient identifiers, raw transcripts, audio bytes, or
+clinical notes unless your application has explicit consent and compliant
+storage. Prefer short-lived tokens, least-privilege backend services, explicit
+retention policies, and synthetic or public test audio in development.
+
+## Testing Without The Live Service
+
+All network surfaces are injectable. Unit tests can use fake transports that
+record requests and return deterministic responses, without calling the live
+service.
+
+```dart
+final transport = RecordingHttpTransport(
+  response: IntronHttpResponse(
+    statusCode: 200,
+    headers: <String, String>{'content-type': 'application/json'},
+    body: utf8.encode(jsonEncode(<String, Object?>{
+      'data': <String, Object?>{
+        'file_id': 'file-1',
+        'processing_status': 'FILE_QUEUED',
+      },
+    })),
+  ),
+);
+
+final client = IntronClient(
+  config: IntronClientConfig(apiKey: 'test-key'),
+  httpTransport: transport,
+);
+```
+
+For WebSocket tests, fake `IntronWebSocketTransport.connect`, capture outgoing
+text messages, and push documented JSON messages into the connection stream.
 
 ## Development
 

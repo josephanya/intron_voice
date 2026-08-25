@@ -5,6 +5,7 @@ export 'src/auth/intron_token_provider.dart';
 export 'src/client/intron_client.dart';
 export 'src/client/intron_client_config.dart';
 export 'src/errors/intron_exceptions.dart';
+export 'src/intron_voice_catalog.dart';
 export 'src/logging/intron_logger.dart';
 export 'src/stt/intron_stt_client.dart';
 export 'src/stt/intron_stt_streaming_client.dart';

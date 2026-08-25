@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../errors/intron_exceptions.dart';
+import '../intron_voice_catalog.dart';
 
 /// Lifecycle state for an STT streaming session.
 enum SttSessionState {
@@ -140,6 +141,23 @@ class SttStreamingOptions {
     this.language = 'en',
     this.sessionRolloverAfter = const Duration(seconds: 270),
   });
+
+  /// Creates streaming options from a documented language catalog entry.
+  factory SttStreamingOptions.forLanguage(
+    IntronLanguage language, {
+    int sampleRate = 16000,
+    int bitDepth = 16,
+    int channels = 1,
+    Duration sessionRolloverAfter = const Duration(seconds: 270),
+  }) {
+    return SttStreamingOptions(
+      sampleRate: sampleRate,
+      bitDepth: bitDepth,
+      channels: channels,
+      language: language.code,
+      sessionRolloverAfter: sessionRolloverAfter,
+    );
+  }
 
   /// Minimum documented input audio chunk size.
   static const int minChunkBytes = 1024;

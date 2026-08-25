@@ -24,6 +24,35 @@ void main() {
     expect(IntronRequestCancelledException('safe'), isA<IntronApiException>());
   });
 
+  test('language and voice catalog helpers expose documented values', () {
+    expect(IntronLanguage.tryParse(' SW '), same(IntronLanguage.swahili));
+    expect(IntronLanguage.swahili.code, 'sw');
+    expect(IntronLanguage.swahili.supportsStt, isTrue);
+    expect(IntronLanguage.swahili.supportsTts, isTrue);
+    expect(IntronLanguage.swahili.isCodeSwitched, isTrue);
+    expect(IntronLanguage.ttsLanguages, contains(IntronLanguage.english));
+
+    final uploadOptions = SttUploadOptions.forLanguage(IntronLanguage.english);
+    expect(uploadOptions.language, 'en');
+
+    final streamingOptions =
+        SttStreamingOptions.forLanguage(IntronLanguage.swahili);
+    expect(streamingOptions.language, 'sw');
+
+    final voice = TtsVoiceConfig.fromCatalog(
+      language: IntronLanguage.english,
+      accent: TtsVoiceAccent.swahili,
+      gender: TtsVoiceGender.female,
+      outputFormat: TtsOutputAudioFormat.opus,
+    );
+    expect(voice.toJson(), <String, Object?>{
+      'voice_language': 'en',
+      'voice_accent': 'swahili',
+      'voice_gender': 'female',
+      'output_audio_format': 'opus',
+    });
+  });
+
   test('empty credentials are rejected without exposing credential values', () {
     expect(
       () => IntronClientConfig(apiKey: '   '),

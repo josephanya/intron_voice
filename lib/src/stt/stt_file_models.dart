@@ -1,4 +1,5 @@
 import '../errors/intron_exceptions.dart';
+import '../intron_voice_catalog.dart';
 import '../transport/intron_file_upload_source.dart';
 
 /// Processing status values returned by asynchronous STT file transcription.
@@ -50,6 +51,23 @@ class SttUploadOptions {
     this.category,
     this.postProcessingOptions = const <String, String>{},
   });
+
+  /// Creates upload options from a documented language catalog entry.
+  factory SttUploadOptions.forLanguage(
+    IntronLanguage language, {
+    bool? enableDiarization,
+    String? templateId,
+    String? category,
+    Map<String, String> postProcessingOptions = const <String, String>{},
+  }) {
+    return SttUploadOptions(
+      language: language.code,
+      enableDiarization: enableDiarization,
+      templateId: templateId,
+      category: category,
+      postProcessingOptions: postProcessingOptions,
+    );
+  }
 
   /// Input language code passed as `use_language_asr_input`.
   final String? language;
