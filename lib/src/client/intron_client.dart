@@ -5,7 +5,9 @@ import '../stt/intron_stt_streaming_client.dart';
 import '../stt/stt_file_models.dart';
 import '../stt/stt_streaming_models.dart';
 import '../tts/intron_tts_client.dart';
+import '../tts/intron_tts_streaming_client.dart';
 import '../tts/tts_models.dart';
+import '../tts/tts_streaming_models.dart';
 import '../transport/intron_http_transport.dart';
 import '../transport/intron_http_client.dart';
 import '../transport/intron_web_socket_transport.dart';
@@ -228,6 +230,31 @@ class IntronClient {
       authorizationHeaders: resolveAuthorizationHeaders,
     ).startStreamingTranscription(
       audioStream: audioStream,
+      options: options,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Starts a WebSocket TTS streaming synthesis session.
+  Future<TtsStreamingSession> startStreamingSpeech({
+    required Stream<String> textStream,
+    required TtsStreamingOptions options,
+    IntronCancellationToken? cancellationToken,
+  }) {
+    final transport = webSocketTransport;
+    if (transport == null) {
+      throw const IntronProtocolException(
+        'A WebSocket transport is required to use streaming TTS APIs.',
+      );
+    }
+
+    return IntronTtsStreamingClient(
+      config: config,
+      transport: transport,
+      clock: clock,
+      authorizationHeaders: resolveAuthorizationHeaders,
+    ).startStreamingSpeech(
+      textStream: textStream,
       options: options,
       cancellationToken: cancellationToken,
     );

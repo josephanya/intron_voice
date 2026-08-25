@@ -512,6 +512,348 @@ void main() {
     expect(session.state, SttSessionState.failed);
   });
 
+  test('TTS streaming connects to documented endpoint with auth headers',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final client = _streamingClient(transport);
+
+    final session = await client.startStreamingSpeech(
+      textStream: const Stream<String>.empty(),
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          language: 'en',
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+          outputFormat: TtsOutputAudioFormat.opus,
+        ),
+      ),
+    );
+
+    final request = transport.requests.single;
+    expect(
+      request.url.toString(),
+      'wss://infer.voice.intron.io/tts/v1/stream?voice_accent=swahili&voice_gender=female&voice_language=en&output_audio_format=opus',
+    );
+    expect(request.headers['Authorization'], 'Bearer test-development-key');
+
+    await session.dispose();
+  });
+
+  test('TTS streaming waits for SESSION_CREATED before sending text', () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final textController = StreamController<String>();
+
+    final session = await _streamingClient(transport).startStreamingSpeech(
+      textStream: textController.stream,
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+    textController.add('hello world');
+    await _flushMicrotasks();
+
+    expect(connection.sentText, isEmpty);
+
+    connection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    await _flushMicrotasks();
+
+    expect(
+      jsonDecode(connection.sentText.single),
+      <String, Object?>{
+        'message_type': 'INPUT_TEXT_CHUNK',
+        'text': 'hello world',
+        'ack_id': 1,
+      },
+    );
+
+    await textController.close();
+    await session.dispose();
+  });
+
+  test('TTS streaming sends sequential ack ids and commit after text ends',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final textController = StreamController<String>();
+
+    final session = await _streamingClient(transport).startStreamingSpeech(
+      textStream: textController.stream,
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+    connection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    textController
+      ..add('hello world')
+      ..add('second text chunk');
+    await textController.close();
+    await _flushMicrotasks();
+
+    final messages = connection.sentText
+        .map((message) => jsonDecode(message) as Map<String, Object?>)
+        .toList();
+    expect(messages[0], <String, Object?>{
+      'message_type': 'INPUT_TEXT_CHUNK',
+      'text': 'hello world',
+      'ack_id': 1,
+    });
+    expect(messages[1], <String, Object?>{
+      'message_type': 'INPUT_TEXT_CHUNK',
+      'text': 'second text chunk',
+      'ack_id': 2,
+    });
+    expect(messages[2], <String, Object?>{'message_type': 'COMMIT'});
+
+    await session.dispose();
+  });
+
+  test('TTS streaming sends fetch payload with chunk id', () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final session = await _streamingClient(transport).startStreamingSpeech(
+      textStream: const Stream<String>.empty(),
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+
+    session.fetchAudioChunk(7);
+
+    expect(
+      jsonDecode(connection.sentText.single),
+      <String, Object?>{'message_type': 'FETCH_AUDIO_CHUNK', 'chunk_id': 7},
+    );
+    expect(
+      () => session.fetchAudioChunk(0),
+      throwsA(isA<IntronProtocolException>()),
+    );
+
+    await session.dispose();
+  });
+
+  test('TTS streaming decodes fetched and committed audio chunks', () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final session = await _streamingClient(transport).startStreamingSpeech(
+      textStream: const Stream<String>.empty(),
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+    final firstAudio = Uint8List.fromList(<int>[1, 2, 3]);
+    final committedAudio = Uint8List.fromList(<int>[4, 5, 6]);
+
+    final audioExpectation = expectLater(
+      session.audioChunkEvents,
+      emitsInOrder(<Matcher>[
+        isA<TtsAudioChunkEvent>()
+            .having((event) => event.chunkId, 'chunkId', 1)
+            .having((event) => event.audioBytes, 'audioBytes', firstAudio)
+            .having((event) => event.isCommitted, 'isCommitted', isFalse),
+        isA<TtsAudioChunkEvent>()
+            .having((event) => event.audioBytes, 'audioBytes', committedAudio)
+            .having((event) => event.isCommitted, 'isCommitted', isTrue),
+      ]),
+    );
+
+    connection
+      ..addServerMessage(
+        jsonEncode(<String, Object?>{
+          'message_type': 'FETCH_AUDIO_CHUNK',
+          'chunk_id': 1,
+          'audio_base_64': base64Encode(firstAudio),
+        }),
+      )
+      ..addServerMessage(
+        jsonEncode(<String, Object?>{
+          'message_type': 'COMMITTED_AUDIO',
+          'audio_base_64': base64Encode(committedAudio),
+        }),
+      );
+
+    await audioExpectation;
+    expect(session.state, TtsSessionState.completed);
+    await session.dispose();
+  });
+
+  test('TTS streaming maps server errors and invalid audio to events',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final session = await _streamingClient(transport).startStreamingSpeech(
+      textStream: const Stream<String>.empty(),
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+
+    final eventExpectation = expectLater(
+      session.events,
+      emitsInOrder(<Matcher>[
+        isA<TtsStreamingEvent>()
+            .having((event) => event.type, 'type',
+                TtsStreamingEventType.quotaExceeded)
+            .having((event) => event.message, 'message', 'quota exhausted'),
+        isA<TtsStreamingEvent>().having(
+          (event) => event.type,
+          'type',
+          TtsStreamingEventType.fetchAudioChunk,
+        ),
+        isA<TtsStreamingEvent>().having(
+          (event) => event.type,
+          'type',
+          TtsStreamingEventType.invalidMessage,
+        ),
+      ]),
+    );
+
+    connection
+      ..addServerMessage(
+        jsonEncode(<String, Object?>{
+          'message_type': 'QUOTA_EXCEEDED',
+          'message': 'quota exhausted',
+        }),
+      )
+      ..addServerMessage(
+        jsonEncode(<String, Object?>{
+          'message_type': 'FETCH_AUDIO_CHUNK',
+          'audio_base_64': 'not-base64',
+        }),
+      );
+
+    await eventExpectation;
+    await session.dispose();
+  });
+
+  test('TTS streaming cancellation closes socket', () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final tokenSource = IntronCancellationTokenSource();
+    final session = await _streamingClient(transport).startStreamingSpeech(
+      textStream: const Stream<String>.empty(),
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+      cancellationToken: tokenSource.token,
+    );
+
+    tokenSource.cancel();
+    await session.done;
+
+    expect(connection.isClosed, isTrue);
+  });
+
+  test('TTS streaming rejects invalid text and uses one subscription',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final stream = _SingleListenTextStream(Stream<String>.value('short'));
+
+    final session = await _streamingClient(transport).startStreamingSpeech(
+      textStream: stream,
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+    final eventExpectation = expectLater(
+      session.events,
+      emits(isA<TtsStreamingEvent>().having(
+        (event) => event.type,
+        'type',
+        TtsStreamingEventType.invalidMessage,
+      )),
+    );
+
+    await eventExpectation;
+
+    expect(stream.listenCount, 1);
+    expect(connection.sentText, isEmpty);
+    expect(connection.isClosed, isTrue);
+  });
+
+  test('TTS streaming rolls over and preserves pending text', () async {
+    final firstConnection = _FakeWebSocketConnection();
+    final secondConnection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(
+      connections: <Object>[firstConnection, secondConnection],
+    );
+    final clock = _ManualClock(DateTime.utc(2026, 1, 1));
+    final textController = StreamController<String>();
+    final session = await _streamingClient(
+      transport,
+      clock: clock,
+    ).startStreamingSpeech(
+      textStream: textController.stream,
+      options: const TtsStreamingOptions(
+        voice: TtsVoiceConfig(
+          accent: 'swahili',
+          gender: TtsVoiceGender.female,
+        ),
+      ),
+    );
+    firstConnection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    await _flushMicrotasks();
+
+    clock.elapse(const Duration(seconds: 270));
+    await _flushMicrotasks();
+    textController.add('pending chunk text');
+    await _flushMicrotasks();
+    expect(secondConnection.sentText, isEmpty);
+
+    secondConnection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    await _flushMicrotasks();
+
+    expect(transport.requests, hasLength(2));
+    expect(
+      jsonDecode(firstConnection.sentText.single),
+      <String, Object?>{'message_type': 'COMMIT'},
+    );
+    expect(firstConnection.isClosed, isTrue);
+    expect(
+      jsonDecode(secondConnection.sentText.single),
+      <String, Object?>{
+        'message_type': 'INPUT_TEXT_CHUNK',
+        'text': 'pending chunk text',
+        'ack_id': 1,
+      },
+    );
+    expect(session.sessionIndex, 1);
+
+    await textController.close();
+    await session.dispose();
+  });
+
   test('logger redacts authorization and api key values', () {
     final logger = _CollectingLogger();
     final redactingLogger = RedactingIntronLogger(logger);
@@ -1925,6 +2267,32 @@ final class _SingleListenAudioStream extends Stream<Uint8List> {
     listenCount += 1;
     if (listenCount > 1) {
       throw StateError('Audio stream listened to more than once.');
+    }
+    return _inner.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
+}
+
+final class _SingleListenTextStream extends Stream<String> {
+  _SingleListenTextStream(this._inner);
+
+  final Stream<String> _inner;
+  int listenCount = 0;
+
+  @override
+  StreamSubscription<String> listen(
+    void Function(String event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    listenCount += 1;
+    if (listenCount > 1) {
+      throw StateError('Text stream listened to more than once.');
     }
     return _inner.listen(
       onData,
