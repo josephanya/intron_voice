@@ -523,3 +523,7 @@ dart format --set-exit-if-changed .
 dart analyze
 dart test
 ```
+
+## License
+
+This SDK is open source under the [MIT License](LICENSE).
