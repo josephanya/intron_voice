@@ -1,8 +1,27 @@
-# Intron Voice Examples
+# Intron Voice Example
 
-The SDK is transport-independent, so examples are shown as integration snippets.
-Bring your own HTTP transport, WebSocket transport, audio capture, audio upload
-source, and audio playback/storage layer.
+This directory contains a runnable offline example for the core Dart SDK. It
+uses fake HTTP responses so you can see the integration shape without sending
+audio to the live Intron Voice service.
+
+Run it from the package root:
+
+```sh
+dart run example/main.dart
+```
+
+The example demonstrates:
+
+- creating an `IntronClient` with a token provider;
+- supplying an `IntronHttpTransport` implementation;
+- wrapping audio bytes in an `IntronFileUploadSource`;
+- uploading audio for asynchronous transcription;
+- polling until a terminal transcript is returned;
+- catching typed SDK exceptions.
+
+In production, replace `ExampleHttpTransport` with an adapter for your HTTP
+client and replace `ExampleUploadSource` with bytes from your file picker,
+recorder, or server-side storage layer.
 
 ## Covered Workflows
 
@@ -27,16 +46,6 @@ source, and audio playback/storage layer.
 
 See the root [README](../README.md) for full code snippets and production
 guidance.
-
-## Minimal Construction
-
-```dart
-final client = IntronClient(
-  config: IntronClientConfig(tokenProvider: MyTokenProvider()),
-  httpTransport: myHttpTransport,
-  webSocketTransport: myWebSocketTransport,
-);
-```
 
 Do not use long-lived API keys in mobile or web applications. Use a backend token
 broker and short-lived tokens for production clients.
