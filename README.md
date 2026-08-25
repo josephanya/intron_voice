@@ -8,7 +8,7 @@ patient data storage, or application UI.
 This repository currently includes the public package contract, typed
 authentication and error primitives, injectable transport interfaces, shared HTTP
 retry/cancellation behavior, and asynchronous and synchronous STT file
-transcription APIs.
+transcription APIs, plus WebSocket STT streaming.
 
 ## Installation
 
@@ -137,6 +137,36 @@ print(result.transcript);
 If the service returns HTTP 503 after queueing the file, the SDK returns a typed
 `SttResult` with `continuationFileId` set. Use that ID with `getFileStatus` or
 `waitForTranscription` to continue through the asynchronous status endpoint.
+
+## Streaming STT Transcription
+
+Use `startStreamingTranscription` with an injected `IntronWebSocketTransport` to
+stream PCM16 little-endian audio to the documented WebSocket endpoint. Audio
+chunks must match the configured sample rate and channel count, and each chunk
+must be between 1 KB and 32 KB.
+
+```dart
+final session = await client.startStreamingTranscription(
+	audioStream: pcmAudioChunks,
+	options: const SttStreamingOptions(
+		sampleRate: 16000,
+		bitDepth: 16,
+		channels: 1,
+		language: 'en',
+	),
+);
+
+await for (final event in session.transcriptEvents) {
+	if (event.isFinal) {
+		print(event.text);
+	}
+}
+```
+
+The SDK waits for `SESSION_CREATED` before sending audio, assigns sequential
+`ack_id` values, sends `COMMIT` when the audio stream ends, and exposes both
+typed transcript events and lower-level streaming events. Dispose the session or
+cancel the supplied token to close the WebSocket deterministically.
 
 ## Development
 

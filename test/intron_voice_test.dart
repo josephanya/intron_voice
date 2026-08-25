@@ -116,6 +116,230 @@ void main() {
     expect(client.logger, isA<RedactingIntronLogger>());
   });
 
+  test('STT streaming connects to documented endpoint with auth headers',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final client = _streamingClient(transport);
+
+    final session = await client.startStreamingTranscription(
+      audioStream: const Stream<Uint8List>.empty(),
+      options: const SttStreamingOptions(language: 'sw'),
+    );
+
+    final request = transport.requests.single;
+    expect(
+      request.url.toString(),
+      'wss://infer.voice.intron.io/stt/v1/stream?sample_rate=16000&bit_rate=16&num_channels=1&use_language_asr_input=sw',
+    );
+    expect(request.headers['Authorization'], 'Bearer test-development-key');
+
+    await session.dispose();
+  });
+
+  test('STT streaming waits for SESSION_CREATED before sending audio',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final client = _streamingClient(transport);
+    final audioController = StreamController<Uint8List>();
+    final chunk = Uint8List.fromList(List<int>.filled(1024, 7));
+
+    final session = await client.startStreamingTranscription(
+      audioStream: audioController.stream,
+    );
+    audioController.add(chunk);
+    await _flushMicrotasks();
+
+    expect(connection.sentText, isEmpty);
+
+    connection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    await _flushMicrotasks();
+
+    final payload =
+        jsonDecode(connection.sentText.single) as Map<String, Object?>;
+    expect(payload['message_type'], 'INPUT_AUDIO_CHUNK');
+    expect(payload['audio_base_64'], base64Encode(chunk));
+    expect(payload['ack_id'], 1);
+
+    await audioController.close();
+    await session.dispose();
+  });
+
+  test('STT streaming sends sequential ack ids and commit after audio ends',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final client = _streamingClient(transport);
+    final audioController = StreamController<Uint8List>();
+
+    final session = await client.startStreamingTranscription(
+      audioStream: audioController.stream,
+    );
+    connection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    audioController
+      ..add(Uint8List.fromList(List<int>.filled(1024, 1)))
+      ..add(Uint8List.fromList(List<int>.filled(1024, 2)));
+    await audioController.close();
+    await _flushMicrotasks();
+
+    final messages = connection.sentText
+        .map((message) => jsonDecode(message) as Map<String, Object?>)
+        .toList();
+    expect(messages[0]['ack_id'], 1);
+    expect(messages[1]['ack_id'], 2);
+    expect(messages[2], <String, Object?>{'message_type': 'COMMIT'});
+
+    await session.dispose();
+  });
+
+  test('STT streaming parses partial and committed transcript events',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final client = _streamingClient(transport);
+    final session = await client.startStreamingTranscription(
+      audioStream: const Stream<Uint8List>.empty(),
+    );
+
+    final transcriptExpectation = expectLater(
+      session.transcriptEvents,
+      emitsInOrder(<Matcher>[
+        isA<SttTranscriptEvent>()
+            .having((event) => event.text, 'text', 'hel')
+            .having((event) => event.isFinal, 'isFinal', isFalse),
+        isA<SttTranscriptEvent>()
+            .having((event) => event.text, 'text', 'hello')
+            .having((event) => event.isFinal, 'isFinal', isTrue),
+      ]),
+    );
+
+    connection
+      ..addServerMessage(
+        jsonEncode(<String, Object?>{
+          'message_type': 'PARTIAL_TRANSCRIPT',
+          'transcript': 'hel',
+        }),
+      )
+      ..addServerMessage(
+        jsonEncode(<String, Object?>{
+          'message_type': 'COMMITTED_TRANSCRIPT',
+          'transcript': 'hello',
+        }),
+      );
+
+    await transcriptExpectation;
+    await session.dispose();
+  });
+
+  test('STT streaming maps server errors and invalid messages to events',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final client = _streamingClient(transport);
+    final session = await client.startStreamingTranscription(
+      audioStream: const Stream<Uint8List>.empty(),
+    );
+
+    final eventExpectation = expectLater(
+      session.events,
+      emitsInOrder(<Matcher>[
+        isA<SttStreamingEvent>()
+            .having((event) => event.type, 'type',
+                SttStreamingEventType.quotaExceeded)
+            .having((event) => event.message, 'message', 'quota exhausted'),
+        isA<SttStreamingEvent>().having(
+          (event) => event.type,
+          'type',
+          SttStreamingEventType.invalidMessage,
+        ),
+      ]),
+    );
+
+    connection
+      ..addServerMessage(
+        jsonEncode(<String, Object?>{
+          'message_type': 'QUOTA_EXCEEDED',
+          'message': 'quota exhausted',
+        }),
+      )
+      ..addServerMessage('not-json');
+
+    await eventExpectation;
+    await session.dispose();
+  });
+
+  test('STT streaming closes socket on server closure and disposal', () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final client = _streamingClient(transport);
+    final session = await client.startStreamingTranscription(
+      audioStream: const Stream<Uint8List>.empty(),
+    );
+
+    connection.finishServerMessages();
+    await session.done;
+
+    expect(connection.isClosed, isFalse);
+
+    final secondConnection = _FakeWebSocketConnection();
+    final secondSession = await _streamingClient(
+      _FakeWebSocketTransport(connection: secondConnection),
+    ).startStreamingTranscription(audioStream: const Stream<Uint8List>.empty());
+
+    await secondSession.dispose();
+
+    expect(secondConnection.isClosed, isTrue);
+  });
+
+  test('STT streaming cancellation closes socket', () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final tokenSource = IntronCancellationTokenSource();
+    final session =
+        await _streamingClient(transport).startStreamingTranscription(
+      audioStream: const Stream<Uint8List>.empty(),
+      cancellationToken: tokenSource.token,
+    );
+
+    tokenSource.cancel();
+    await session.done;
+
+    expect(connection.isClosed, isTrue);
+  });
+
+  test('STT streaming rejects invalid chunks and uses one audio subscription',
+      () async {
+    final connection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(connection: connection);
+    final stream = _SingleListenAudioStream(
+      Stream<Uint8List>.value(Uint8List.fromList(List<int>.filled(12, 1))),
+    );
+
+    final session =
+        await _streamingClient(transport).startStreamingTranscription(
+      audioStream: stream,
+    );
+    final eventExpectation = expectLater(
+      session.events,
+      emits(isA<SttStreamingEvent>().having(
+        (event) => event.type,
+        'type',
+        SttStreamingEventType.invalidMessage,
+      )),
+    );
+
+    await eventExpectation;
+
+    expect(stream.listenCount, 1);
+    expect(connection.sentText, isEmpty);
+    expect(connection.isClosed, isTrue);
+  });
+
   test('logger redacts authorization and api key values', () {
     final logger = _CollectingLogger();
     final redactingLogger = RedactingIntronLogger(logger);
@@ -961,6 +1185,17 @@ IntronClient _sdkClient(
   );
 }
 
+IntronClient _streamingClient(_FakeWebSocketTransport transport) {
+  return IntronClient(
+    config: IntronClientConfig(apiKey: 'test-development-key'),
+    webSocketTransport: transport,
+  );
+}
+
+Future<void> _flushMicrotasks() async {
+  await Future<void>.delayed(Duration.zero);
+}
+
 IntronHttpResponse _jsonResponse(
   Map<String, Object?> body, {
   int statusCode = 200,
@@ -1083,24 +1318,77 @@ final class _FakeHttpTransport implements IntronHttpTransport {
 }
 
 final class _FakeWebSocketTransport implements IntronWebSocketTransport {
+  _FakeWebSocketTransport({_FakeWebSocketConnection? connection})
+      : _connection = connection;
+
+  final _FakeWebSocketConnection? _connection;
+  final List<IntronWebSocketRequest> requests = <IntronWebSocketRequest>[];
+
   @override
   Future<IntronWebSocketConnection> connect(
     IntronWebSocketRequest request,
   ) async {
-    return _FakeWebSocketConnection();
+    requests.add(request);
+    return _connection ?? _FakeWebSocketConnection();
   }
 }
 
 final class _FakeWebSocketConnection implements IntronWebSocketConnection {
-  @override
-  Stream<Object> get messages => const Stream<Object>.empty();
+  final StreamController<Object> _messages = StreamController<Object>();
+  final List<String> sentText = <String>[];
+  final List<Uint8List> sentBytes = <Uint8List>[];
+  bool isClosed = false;
 
   @override
-  void addBytes(Uint8List bytes) {}
+  Stream<Object> get messages => _messages.stream;
 
   @override
-  void addText(String message) {}
+  void addBytes(Uint8List bytes) {
+    sentBytes.add(bytes);
+  }
 
   @override
-  Future<void> close([int? closeCode, String? closeReason]) async {}
+  void addText(String message) {
+    sentText.add(message);
+  }
+
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {
+    isClosed = true;
+    await _messages.close();
+  }
+
+  void addServerMessage(Object message) {
+    _messages.add(message);
+  }
+
+  void finishServerMessages() {
+    _messages.close();
+  }
+}
+
+final class _SingleListenAudioStream extends Stream<Uint8List> {
+  _SingleListenAudioStream(this._inner);
+
+  final Stream<Uint8List> _inner;
+  int listenCount = 0;
+
+  @override
+  StreamSubscription<Uint8List> listen(
+    void Function(Uint8List event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    listenCount += 1;
+    if (listenCount > 1) {
+      throw StateError('Audio stream listened to more than once.');
+    }
+    return _inner.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
 }

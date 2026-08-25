@@ -1,13 +1,17 @@
 import '../errors/intron_exceptions.dart';
 import '../logging/intron_logger.dart';
 import '../stt/intron_stt_client.dart';
+import '../stt/intron_stt_streaming_client.dart';
 import '../stt/stt_file_models.dart';
+import '../stt/stt_streaming_models.dart';
 import '../transport/intron_http_transport.dart';
 import '../transport/intron_http_client.dart';
 import '../transport/intron_web_socket_transport.dart';
 import '../utilities/intron_cancellation_token.dart';
 import '../utilities/intron_clock.dart';
 import 'intron_client_config.dart';
+
+import 'dart:typed_data';
 
 /// Entry point for using the Intron Voice SDK.
 class IntronClient {
@@ -127,6 +131,30 @@ class IntronClient {
       timeout: timeout,
       structuredPostProcessing: structuredPostProcessing,
       onStatus: onStatus,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Starts a WebSocket STT streaming transcription session.
+  Future<SttStreamingSession> startStreamingTranscription({
+    required Stream<Uint8List> audioStream,
+    SttStreamingOptions options = const SttStreamingOptions(),
+    IntronCancellationToken? cancellationToken,
+  }) {
+    final transport = webSocketTransport;
+    if (transport == null) {
+      throw const IntronProtocolException(
+        'A WebSocket transport is required to use streaming STT APIs.',
+      );
+    }
+
+    return IntronSttStreamingClient(
+      config: config,
+      transport: transport,
+      authorizationHeaders: resolveAuthorizationHeaders,
+    ).startStreamingTranscription(
+      audioStream: audioStream,
+      options: options,
       cancellationToken: cancellationToken,
     );
   }
