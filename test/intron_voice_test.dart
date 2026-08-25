@@ -53,6 +53,135 @@ void main() {
     });
   });
 
+  group('documented protocol contract', () {
+    test('STT streaming wire messages use documented fields', () async {
+      final connection = _FakeWebSocketConnection();
+      final transport = _FakeWebSocketTransport(connection: connection);
+      final audioController = StreamController<Uint8List>();
+      final firstChunk = Uint8List.fromList(List<int>.filled(1024, 1));
+      final secondChunk = Uint8List.fromList(List<int>.filled(1024, 2));
+
+      final session = await _streamingClient(transport)
+          .startStreamingTranscription(audioStream: audioController.stream);
+      connection.addServerMessage(
+        jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+      );
+      audioController
+        ..add(firstChunk)
+        ..add(secondChunk);
+      await audioController.close();
+      await _flushMicrotasks();
+
+      final messages = connection.sentText
+          .map((message) => jsonDecode(message) as Map<String, Object?>)
+          .toList();
+      expect(messages, hasLength(3));
+      expect(messages[0], <String, Object?>{
+        'message_type': 'INPUT_AUDIO_CHUNK',
+        'audio_base_64': base64Encode(firstChunk),
+        'ack_id': 1,
+      });
+      expect(messages[1], <String, Object?>{
+        'message_type': 'INPUT_AUDIO_CHUNK',
+        'audio_base_64': base64Encode(secondChunk),
+        'ack_id': 2,
+      });
+      expect(messages[2], <String, Object?>{'message_type': 'COMMIT'});
+
+      await session.dispose();
+    });
+
+    test('TTS streaming wire messages use documented fields', () async {
+      final connection = _FakeWebSocketConnection();
+      final transport = _FakeWebSocketTransport(connection: connection);
+      final textController = StreamController<String>();
+
+      final session = await _streamingClient(transport).startStreamingSpeech(
+        textStream: textController.stream,
+        options: const TtsStreamingOptions(
+          voice: TtsVoiceConfig(
+            accent: 'swahili',
+            gender: TtsVoiceGender.female,
+          ),
+        ),
+      );
+      connection.addServerMessage(
+        jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+      );
+      textController.add('hello world');
+      await _flushMicrotasks();
+      session.fetchAudioChunk(3);
+      await textController.close();
+      await _flushMicrotasks();
+
+      final messages = connection.sentText
+          .map((message) => jsonDecode(message) as Map<String, Object?>)
+          .toList();
+      expect(messages[0], <String, Object?>{
+        'message_type': 'INPUT_TEXT_CHUNK',
+        'text': 'hello world',
+        'ack_id': 1,
+      });
+      expect(messages[1], <String, Object?>{
+        'message_type': 'FETCH_AUDIO_CHUNK',
+        'chunk_id': 3,
+      });
+      expect(messages[2], <String, Object?>{'message_type': 'COMMIT'});
+
+      await session.dispose();
+    });
+
+    test('REST requests retain documented auth, multipart, and retry metadata',
+        () async {
+      final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
+      final uploadSource = _UnreadUploadSource(fileName: 'visit.wav');
+      final transport = _RecordingHttpTransport(
+        responses: <Object>[
+          _jsonResponse(
+            <String, Object?>{
+              'file_id': 'file-123',
+              'processing_status': 'FILE_QUEUED',
+              'audio_file_name': 'visit.wav',
+            },
+            headers: const <String, String>{
+              'Retry-After': '9',
+              'X-Request-Id': 'request-123',
+            },
+          ),
+          _jsonResponse(
+            <String, Object?>{'message': 'Too many requests'},
+            statusCode: 429,
+            headers: const <String, String>{'Retry-After': '3'},
+          ),
+          _jsonResponse(<String, Object?>{'ok': true}),
+        ],
+      );
+      final sdkClient = _sdkClient(transport, clock: clock);
+
+      final job = await sdkClient.uploadAudioFile(
+        audioFile: SttAudioFile(uploadSource),
+      );
+      await _httpClient(transport, clock: clock).sendJson(
+        method: IntronHttpMethod.get,
+        path: '/contract/retry-after',
+      );
+
+      final uploadRequest = transport.requests.first;
+      final uploadFields = <String, String>{
+        for (final field in uploadRequest.multipartFields)
+          field.name: field.value,
+      };
+      expect(uploadRequest.headers['Authorization'],
+          'Bearer test-development-key');
+      expect(uploadFields['audio_file_name'], 'visit.wav');
+      expect(uploadRequest.multipartFiles.single.name, 'audio_file_blob');
+      expect(job.metadata.requestId, 'request-123');
+      expect(job.metadata.retryAfter, const Duration(seconds: 9));
+      expect(clock.delays, const <Duration>[Duration(seconds: 3)]);
+      expect(transport.requests, hasLength(3));
+    });
+  });
+
   test('empty credentials are rejected without exposing credential values', () {
     expect(
       () => IntronClientConfig(apiKey: '   '),

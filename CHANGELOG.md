@@ -1,16 +1,20 @@
 ## 0.0.1
 
-* Scaffold the standalone Dart package contract for the Intron Voice SDK.
-* Add initial public client, configuration, authentication, transport, logging,
-  clock, upload-source, and typed exception primitives.
-* Add CI and Phase 0 contract tests.
-* Add Phase 1 configuration validation, bearer authentication resolution, URL
-    normalization, safe error mapping, and redaction tests.
-* Add Phase 2 shared HTTP client primitives with JSON requests, multipart
-    request support, bounded retries, cancellation tokens, and disposal tests.
-* Add Phase 3 asynchronous STT file upload, status polling, typed transcription
-    models, processing-failure errors, and fake-transport tests.
-* Add Phase 4 synchronous STT file upload with 120-second duration enforcement,
-    503 continuation IDs, option encoding, and fake-transport tests.
-* Add Phase 5 WebSocket STT streaming with typed session events, PCM chunk
-    validation, sequential acknowledgements, cancellation, and fake-socket tests.
+Initial release of the standalone Intron Voice Dart SDK.
+
+* Add typed client configuration, bearer authentication, short-lived token
+    providers, secret redaction, and typed SDK exceptions.
+* Add transport-independent HTTP and WebSocket abstractions with deterministic
+    disposal, cancellation support, bounded retries, and retry-after handling.
+* Add asynchronous and synchronous STT file transcription, status polling,
+    multipart upload fields, processing-failure errors, and typed response models.
+* Add WebSocket STT streaming with PCM16 chunk validation, sequential
+    acknowledgements, commit messages, rollover, reconnect lifecycle events, and
+    transcript event parsing.
+* Add synchronous, queued, and WebSocket streaming TTS APIs with typed voice
+    configuration, text chunk validation, audio chunk events, polling, and failure
+    models.
+* Add documented language and TTS voice-accent catalog helpers.
+* Add API documentation, usage examples, fake-transport tests, guarded live
+    smoke-test scaffolding, CI, and release contract tests for the documented
+    protocol.
