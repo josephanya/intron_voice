@@ -2,6 +2,52 @@ import 'dart:typed_data';
 
 import '../errors/intron_exceptions.dart';
 
+/// Lifecycle state for an STT streaming session.
+enum SttSessionState {
+  /// The SDK is opening a WebSocket connection.
+  connecting,
+
+  /// The server has created a session and audio can be sent.
+  ready,
+
+  /// Audio has been sent on the current session.
+  active,
+
+  /// The SDK is committing a session before completion or rollover.
+  committing,
+
+  /// The SDK is opening a replacement session after rollover.
+  reconnecting,
+
+  /// The stream completed normally.
+  completed,
+
+  /// The stream failed.
+  failed,
+
+  /// The caller cancelled the stream.
+  cancelled,
+}
+
+/// Lifecycle state change emitted by an STT streaming session.
+class SttSessionStateEvent {
+  /// Creates a session state event.
+  const SttSessionStateEvent({
+    required this.state,
+    required this.sessionIndex,
+    this.error,
+  });
+
+  /// Current session lifecycle state.
+  final SttSessionState state;
+
+  /// Zero-based WebSocket session index.
+  final int sessionIndex;
+
+  /// Typed failure that caused this state, when applicable.
+  final IntronApiException? error;
+}
+
 /// Streaming STT message types emitted by the SDK.
 enum SttStreamingEventType {
   /// The server created a streaming session.
@@ -92,6 +138,7 @@ class SttStreamingOptions {
     this.bitDepth = 16,
     this.channels = 1,
     this.language = 'en',
+    this.sessionRolloverAfter = const Duration(seconds: 270),
   });
 
   /// Minimum documented input audio chunk size.
@@ -99,6 +146,12 @@ class SttStreamingOptions {
 
   /// Maximum documented input audio chunk size.
   static const int maxChunkBytes = 32768;
+
+  /// Documented maximum WebSocket session lifetime.
+  static const Duration maxSessionLifetime = Duration(seconds: 300);
+
+  /// Documented maximum idle audio gap.
+  static const Duration maxIdleAudioGap = Duration(seconds: 60);
 
   /// PCM input sample rate in Hz.
   final int sampleRate;
@@ -111,6 +164,9 @@ class SttStreamingOptions {
 
   /// Input language code.
   final String language;
+
+  /// Duration after which the SDK rolls over to a fresh session.
+  final Duration sessionRolloverAfter;
 
   /// Validates streaming options and throws a typed protocol error if invalid.
   void validate() {
@@ -127,6 +183,16 @@ class SttStreamingOptions {
     }
     if (language.trim().isEmpty) {
       throw const IntronProtocolException('Language must not be empty.');
+    }
+    if (sessionRolloverAfter <= Duration.zero) {
+      throw const IntronProtocolException(
+        'Session rollover interval must be positive.',
+      );
+    }
+    if (sessionRolloverAfter >= maxSessionLifetime) {
+      throw const IntronProtocolException(
+        'Session rollover must occur before the 300 second session limit.',
+      );
     }
   }
 
@@ -150,6 +216,7 @@ class SttStreamingEvent {
   /// Creates a streaming event.
   const SttStreamingEvent({
     required this.type,
+    this.sessionIndex = 0,
     this.ackId,
     this.text,
     this.message,
@@ -158,6 +225,9 @@ class SttStreamingEvent {
 
   /// Event type.
   final SttStreamingEventType type;
+
+  /// Zero-based WebSocket session index that produced the event.
+  final int sessionIndex;
 
   /// Audio chunk acknowledgement identifier, when present.
   final int? ackId;
@@ -178,6 +248,7 @@ class SttTranscriptEvent {
   const SttTranscriptEvent({
     required this.text,
     required this.isFinal,
+    this.sessionIndex = 0,
     this.ackId,
     this.raw = const <String, Object?>{},
   });
@@ -187,6 +258,9 @@ class SttTranscriptEvent {
 
   /// Whether this transcript is committed/final.
   final bool isFinal;
+
+  /// Zero-based WebSocket session index that produced the transcript.
+  final int sessionIndex;
 
   /// Audio chunk acknowledgement identifier, when present.
   final int? ackId;

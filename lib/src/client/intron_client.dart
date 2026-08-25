@@ -151,6 +151,7 @@ class IntronClient {
     return IntronSttStreamingClient(
       config: config,
       transport: transport,
+      clock: clock,
       authorizationHeaders: resolveAuthorizationHeaders,
     ).startStreamingTranscription(
       audioStream: audioStream,

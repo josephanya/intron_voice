@@ -340,6 +340,178 @@ void main() {
     expect(connection.isClosed, isTrue);
   });
 
+  test('STT streaming rolls over before the documented session limit',
+      () async {
+    final firstConnection = _FakeWebSocketConnection();
+    final secondConnection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(
+      connections: <Object>[firstConnection, secondConnection],
+    );
+    final clock = _ManualClock(DateTime.utc(2026, 1, 1));
+    final audioController = StreamController<Uint8List>();
+    final client = _streamingClient(transport, clock: clock);
+
+    final session = await client.startStreamingTranscription(
+      audioStream: audioController.stream,
+    );
+    firstConnection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    await _flushMicrotasks();
+
+    clock.elapse(const Duration(seconds: 270));
+    await _flushMicrotasks();
+
+    expect(transport.requests, hasLength(2));
+    expect(
+      jsonDecode(firstConnection.sentText.single),
+      <String, Object?>{'message_type': 'COMMIT'},
+    );
+    expect(firstConnection.isClosed, isTrue);
+    expect(session.sessionIndex, 1);
+    expect(session.state, SttSessionState.reconnecting);
+
+    await audioController.close();
+    await session.dispose();
+  });
+
+  test('STT streaming preserves pending audio during rollover', () async {
+    final firstConnection = _FakeWebSocketConnection();
+    final secondConnection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(
+      connections: <Object>[firstConnection, secondConnection],
+    );
+    final clock = _ManualClock(DateTime.utc(2026, 1, 1));
+    final audioController = StreamController<Uint8List>();
+    final client = _streamingClient(transport, clock: clock);
+    final pendingChunk = Uint8List.fromList(List<int>.filled(1024, 3));
+
+    final session = await client.startStreamingTranscription(
+      audioStream: audioController.stream,
+    );
+    firstConnection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    await _flushMicrotasks();
+    clock.elapse(const Duration(seconds: 270));
+    await _flushMicrotasks();
+
+    audioController.add(pendingChunk);
+    await _flushMicrotasks();
+    expect(secondConnection.sentText, isEmpty);
+
+    secondConnection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    await _flushMicrotasks();
+
+    final payload =
+        jsonDecode(secondConnection.sentText.single) as Map<String, Object?>;
+    expect(payload['message_type'], 'INPUT_AUDIO_CHUNK');
+    expect(payload['audio_base_64'], base64Encode(pendingChunk));
+    expect(payload['ack_id'], 1);
+    expect(session.state, SttSessionState.active);
+
+    await audioController.close();
+    await session.dispose();
+  });
+
+  test('STT streaming preserves transcript ordering across rollover', () async {
+    final firstConnection = _FakeWebSocketConnection();
+    final secondConnection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(
+      connections: <Object>[firstConnection, secondConnection],
+    );
+    final clock = _ManualClock(DateTime.utc(2026, 1, 1));
+    final audioController = StreamController<Uint8List>();
+    final session = await _streamingClient(
+      transport,
+      clock: clock,
+    ).startStreamingTranscription(audioStream: audioController.stream);
+
+    final transcriptExpectation = expectLater(
+      session.transcriptEvents,
+      emitsInOrder(<Matcher>[
+        isA<SttTranscriptEvent>()
+            .having((event) => event.text, 'text', 'first')
+            .having((event) => event.sessionIndex, 'sessionIndex', 0),
+        isA<SttTranscriptEvent>()
+            .having((event) => event.text, 'text', 'second')
+            .having((event) => event.sessionIndex, 'sessionIndex', 1),
+      ]),
+    );
+
+    firstConnection.addServerMessage(
+      jsonEncode(<String, Object?>{
+        'message_type': 'COMMITTED_TRANSCRIPT',
+        'transcript': 'first',
+      }),
+    );
+    clock.elapse(const Duration(seconds: 270));
+    await _flushMicrotasks();
+    secondConnection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    secondConnection.addServerMessage(
+      jsonEncode(<String, Object?>{
+        'message_type': 'COMMITTED_TRANSCRIPT',
+        'transcript': 'second',
+      }),
+    );
+
+    await transcriptExpectation;
+    await audioController.close();
+    await session.dispose();
+  });
+
+  test('STT streaming maps reconnect failure to failed state', () async {
+    final firstConnection = _FakeWebSocketConnection();
+    final transport = _FakeWebSocketTransport(
+      connections: <Object>[
+        firstConnection,
+        const SocketException('reconnect refused'),
+      ],
+    );
+    final clock = _ManualClock(DateTime.utc(2026, 1, 1));
+    final audioController = StreamController<Uint8List>();
+    final session = await _streamingClient(
+      transport,
+      clock: clock,
+    ).startStreamingTranscription(audioStream: audioController.stream);
+
+    final stateExpectation = expectLater(
+      session.stateEvents,
+      emitsThrough(
+        isA<SttSessionStateEvent>()
+            .having((event) => event.state, 'state', SttSessionState.failed)
+            .having((event) => event.error, 'error',
+                isA<IntronTransportException>()),
+      ),
+    );
+
+    firstConnection.addServerMessage(
+      jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
+    );
+    clock.elapse(const Duration(seconds: 270));
+
+    await stateExpectation;
+    expect(session.state, SttSessionState.failed);
+    expect(session.done, completes);
+    await audioController.close();
+  });
+
+  test('STT streaming treats unexpected idle closure as failed', () async {
+    final connection = _FakeWebSocketConnection();
+    final session = await _streamingClient(
+      _FakeWebSocketTransport(connection: connection),
+    ).startStreamingTranscription(audioStream: const Stream<Uint8List>.empty());
+
+    connection.finishServerMessages();
+    await session.done;
+
+    expect(session.state, SttSessionState.failed);
+  });
+
   test('logger redacts authorization and api key values', () {
     final logger = _CollectingLogger();
     final redactingLogger = RedactingIntronLogger(logger);
@@ -1185,10 +1357,14 @@ IntronClient _sdkClient(
   );
 }
 
-IntronClient _streamingClient(_FakeWebSocketTransport transport) {
+IntronClient _streamingClient(
+  _FakeWebSocketTransport transport, {
+  IntronClock? clock,
+}) {
   return IntronClient(
     config: IntronClientConfig(apiKey: 'test-development-key'),
     webSocketTransport: transport,
+    clock: clock,
   );
 }
 
@@ -1240,6 +1416,41 @@ final class _BlockingClock implements IntronClock {
 
   @override
   DateTime now() => currentTime;
+}
+
+final class _ManualClock implements IntronClock {
+  _ManualClock(this.currentTime);
+
+  DateTime currentTime;
+  final List<_PendingDelay> _pendingDelays = <_PendingDelay>[];
+
+  @override
+  Future<void> delay(Duration duration) {
+    final completer = Completer<void>();
+    _pendingDelays.add(_PendingDelay(currentTime.add(duration), completer));
+    return completer.future;
+  }
+
+  @override
+  DateTime now() => currentTime;
+
+  void elapse(Duration duration) {
+    currentTime = currentTime.add(duration);
+    final readyDelays = _pendingDelays
+        .where((delay) => !delay.dueAt.isAfter(currentTime))
+        .toList();
+    _pendingDelays.removeWhere((delay) => readyDelays.contains(delay));
+    for (final delay in readyDelays) {
+      delay.completer.complete();
+    }
+  }
+}
+
+final class _PendingDelay {
+  _PendingDelay(this.dueAt, this.completer);
+
+  final DateTime dueAt;
+  final Completer<void> completer;
 }
 
 final class _MemoryUploadSource implements IntronFileUploadSource {
@@ -1318,10 +1529,14 @@ final class _FakeHttpTransport implements IntronHttpTransport {
 }
 
 final class _FakeWebSocketTransport implements IntronWebSocketTransport {
-  _FakeWebSocketTransport({_FakeWebSocketConnection? connection})
-      : _connection = connection;
+  _FakeWebSocketTransport({
+    _FakeWebSocketConnection? connection,
+    List<Object>? connections,
+  })  : _connection = connection,
+        _connections = Queue<Object>.of(connections ?? const <Object>[]);
 
   final _FakeWebSocketConnection? _connection;
+  final Queue<Object> _connections;
   final List<IntronWebSocketRequest> requests = <IntronWebSocketRequest>[];
 
   @override
@@ -1329,6 +1544,16 @@ final class _FakeWebSocketTransport implements IntronWebSocketTransport {
     IntronWebSocketRequest request,
   ) async {
     requests.add(request);
+    if (_connections.isNotEmpty) {
+      final connection = _connections.removeFirst();
+      if (connection is IntronWebSocketConnection) {
+        return connection;
+      }
+      if (connection is Exception) {
+        throw connection;
+      }
+      throw StateError('Unsupported fake connection: $connection');
+    }
     return _connection ?? _FakeWebSocketConnection();
   }
 }
