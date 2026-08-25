@@ -1,7 +1,7 @@
 name: intron_voice
 description: A typed Dart SDK contract for the Intron Voice API.
 version: 0.0.1
-repository: https://github.com/intron-health/intron_voice_dart
+repository: https://github.com/josephanya/intron_voice
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
