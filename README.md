@@ -62,6 +62,18 @@ server error code, retry-after duration, request identifier, and retryability.
 Authentication failures, rate limits, protocol errors, timeouts, transport
 failures, cancellation, and generic API errors use distinct exception types.
 
+## HTTP Transport
+
+`IntronHttpClient` is a transport-independent REST helper for later STT and TTS
+API phases. It accepts an injected `IntronHttpTransport`, resolves bearer
+authentication, sends JSON and multipart requests, maps HTTP failures into typed
+exceptions, and applies bounded retry behavior for temporary failures.
+
+Retries are limited by `IntronRetryPolicy`. Idempotent requests may retry
+temporary connection failures, HTTP 408, HTTP 429, and HTTP 502/503/504.
+Non-idempotent requests are not retried unless explicitly configured. Callers can
+cancel retry waiting with `IntronCancellationTokenSource`.
+
 ## Development
 
 Run the local validation suite before committing changes:

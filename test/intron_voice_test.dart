@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -230,6 +233,194 @@ void main() {
     expect(error.cause, isA<SocketException>());
   });
 
+  test('shared HTTP client builds URLs, headers, and JSON bodies', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{'ok': true})
+      ],
+    );
+    final client = _httpClient(transport);
+
+    final response = await client.sendJson(
+      method: IntronHttpMethod.post,
+      path: '/v1/example',
+      queryParameters: const <String, String>{'language': 'en'},
+      headers: const <String, String>{'X-Test': 'yes'},
+      jsonBody: const <String, Object?>{'text': 'hello'},
+    );
+
+    expect(response.statusCode, 200);
+    final request = transport.requests.single;
+    expect(request.method, IntronHttpMethod.post);
+    expect(
+      request.url.toString(),
+      'https://infer.voice.intron.io/v1/example?language=en',
+    );
+    expect(request.headers['Authorization'], 'Bearer test-development-key');
+    expect(request.headers['Accept'], 'application/json');
+    expect(request.headers['Content-Type'], 'application/json');
+    expect(request.headers['X-Test'], 'yes');
+    expect(utf8.decode(request.body!), '{"text":"hello"}');
+  });
+
+  test('multipart fields and files are passed through correctly', () async {
+    final uploadSource = _MemoryUploadSource(
+      fileName: 'sample.wav',
+      bytes: Uint8List.fromList(<int>[1, 2, 3]),
+    );
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{'ok': true})
+      ],
+    );
+    final client = _httpClient(transport);
+
+    await client.sendMultipart(
+      path: '/file/v1/upload',
+      fields: const <IntronMultipartField>[
+        IntronMultipartField(name: 'audio_file_name', value: 'sample.wav'),
+      ],
+      files: <IntronMultipartFile>[
+        IntronMultipartFile(name: 'audio_file_blob', source: uploadSource),
+      ],
+    );
+
+    final request = transport.requests.single;
+    expect(request.method, IntronHttpMethod.post);
+    expect(request.multipartFields.single.name, 'audio_file_name');
+    expect(request.multipartFields.single.value, 'sample.wav');
+    expect(request.multipartFiles.single.name, 'audio_file_blob');
+    expect(request.multipartFiles.single.source, same(uploadSource));
+    expect(request.headers['Authorization'], 'Bearer test-development-key');
+  });
+
+  test('retry-after is honored for rate-limited requests', () async {
+    final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{'message': 'Too many requests'},
+          statusCode: 429,
+          headers: const <String, String>{'Retry-After': '3'},
+        ),
+        _jsonResponse(<String, Object?>{'ok': true}),
+      ],
+    );
+    final client = _httpClient(transport, clock: clock);
+
+    final response = await client.sendJson(
+      method: IntronHttpMethod.get,
+      path: '/v1/example',
+    );
+
+    expect(response.statusCode, 200);
+    expect(transport.requests, hasLength(2));
+    expect(clock.delays, const <Duration>[Duration(seconds: 3)]);
+  });
+
+  test('retry count is bounded for temporary transport failures', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        const SocketException('temporary'),
+        const SocketException('temporary'),
+        const SocketException('temporary'),
+      ],
+    );
+    final client = _httpClient(
+      transport,
+      retryPolicy: const IntronRetryPolicy(
+        maxRetries: 1,
+        jitterFactor: 0,
+        initialDelay: Duration(milliseconds: 1),
+      ),
+    );
+
+    await expectLater(
+      client.sendJson(method: IntronHttpMethod.get, path: '/v1/example'),
+      throwsA(isA<IntronTransportException>()),
+    );
+    expect(transport.requests, hasLength(2));
+  });
+
+  test('cancellation stops retry waiting', () async {
+    final clock = _BlockingClock(DateTime.utc(2026, 1, 1));
+    final tokenSource = IntronCancellationTokenSource();
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{'message': 'Please retry'},
+          statusCode: 503,
+        ),
+      ],
+    );
+    final client = _httpClient(transport, clock: clock);
+
+    final future = client.sendJson(
+      method: IntronHttpMethod.get,
+      path: '/v1/example',
+      cancellationToken: tokenSource.token,
+    );
+    await clock.started.future;
+    tokenSource.cancel();
+
+    await expectLater(future, throwsA(isA<IntronRequestCancelledException>()));
+    expect(transport.requests, hasLength(1));
+  });
+
+  test('owned HTTP transport resources are disposed', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{'ok': true})
+      ],
+    );
+    final client = _httpClient(transport, ownsTransport: true);
+
+    await client.dispose();
+
+    expect(transport.isClosed, isTrue);
+  });
+
+  test('non-retryable failures are not retried', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{'message': 'Invalid request'},
+          statusCode: 400,
+        ),
+      ],
+    );
+    final client = _httpClient(transport);
+
+    await expectLater(
+      client.sendJson(method: IntronHttpMethod.get, path: '/v1/example'),
+      throwsA(isA<IntronProtocolException>()),
+    );
+    expect(transport.requests, hasLength(1));
+  });
+
+  test('non-idempotent requests are not retried by default', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{'message': 'Server unavailable'},
+          statusCode: 503,
+        ),
+      ],
+    );
+    final client = _httpClient(transport);
+
+    await expectLater(
+      client.sendJson(
+        method: IntronHttpMethod.post,
+        path: '/v1/example',
+        jsonBody: const <String, Object?>{'text': 'hello'},
+        idempotent: false,
+      ),
+      throwsA(isA<IntronTransportException>()),
+    );
+    expect(transport.requests, hasLength(1));
+  });
+
   test('error messages do not expose credentials', () {
     final error = IntronApiException.fromHttpResponse(
       statusCode: 400,
@@ -316,6 +507,116 @@ final class _StaticTokenProvider implements IntronTokenProvider {
 
   @override
   Future<String> resolveToken() async => token;
+}
+
+IntronHttpClient _httpClient(
+  _RecordingHttpTransport transport, {
+  IntronClock? clock,
+  IntronRetryPolicy retryPolicy = const IntronRetryPolicy(
+    jitterFactor: 0,
+    initialDelay: Duration(milliseconds: 1),
+  ),
+  bool ownsTransport = false,
+}) {
+  final config = IntronClientConfig(apiKey: 'test-development-key');
+  final client = IntronClient(config: config);
+  return IntronHttpClient(
+    config: config,
+    transport: transport,
+    clock: clock ?? _RecordingClock(DateTime.utc(2026, 1, 1)),
+    authorizationHeaders: client.resolveAuthorizationHeaders,
+    retryPolicy: retryPolicy,
+    ownsTransport: ownsTransport,
+  );
+}
+
+IntronHttpResponse _jsonResponse(
+  Map<String, Object?> body, {
+  int statusCode = 200,
+  Map<String, String> headers = const <String, String>{},
+}) {
+  return IntronHttpResponse(
+    statusCode: statusCode,
+    headers: <String, String>{'Content-Type': 'application/json', ...headers},
+    body: Uint8List.fromList(utf8.encode(jsonEncode(body))),
+  );
+}
+
+final class _RecordingClock implements IntronClock {
+  _RecordingClock(this.currentTime);
+
+  DateTime currentTime;
+  final List<Duration> delays = <Duration>[];
+
+  @override
+  Future<void> delay(Duration duration) async {
+    delays.add(duration);
+    currentTime = currentTime.add(duration);
+  }
+
+  @override
+  DateTime now() => currentTime;
+}
+
+final class _BlockingClock implements IntronClock {
+  _BlockingClock(this.currentTime);
+
+  DateTime currentTime;
+  final Completer<void> started = Completer<void>();
+
+  @override
+  Future<void> delay(Duration duration) {
+    if (!started.isCompleted) {
+      started.complete();
+    }
+    return Completer<void>().future;
+  }
+
+  @override
+  DateTime now() => currentTime;
+}
+
+final class _MemoryUploadSource implements IntronFileUploadSource {
+  _MemoryUploadSource({required this.fileName, required Uint8List bytes})
+      : _bytes = bytes;
+
+  final Uint8List _bytes;
+
+  @override
+  final String fileName;
+
+  @override
+  int? get length => _bytes.length;
+
+  @override
+  Stream<Uint8List> openRead() => Stream<Uint8List>.value(_bytes);
+}
+
+final class _RecordingHttpTransport implements IntronHttpTransport {
+  _RecordingHttpTransport({required List<Object> responses})
+      : _responses = Queue<Object>.of(responses);
+
+  final Queue<Object> _responses;
+  final List<IntronHttpRequest> requests = <IntronHttpRequest>[];
+  bool isClosed = false;
+
+  @override
+  Future<void> close() async {
+    isClosed = true;
+  }
+
+  @override
+  Future<IntronHttpResponse> send(IntronHttpRequest request) async {
+    requests.add(request);
+    final response = _responses.removeFirst();
+    if (response is IntronHttpResponse) {
+      return response;
+    }
+    if (response is Exception) {
+      throw response;
+    }
+    throw StateError('Unsupported fake response: $response');
+  }
 }
 
 final class _FakeHttpTransport implements IntronHttpTransport {

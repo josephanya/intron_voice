@@ -6,3 +6,5 @@
 * Add CI and Phase 0 contract tests.
 * Add Phase 1 configuration validation, bearer authentication resolution, URL
     normalization, safe error mapping, and redaction tests.
+* Add Phase 2 shared HTTP client primitives with JSON requests, multipart
+    request support, bounded retries, cancellation tokens, and disposal tests.

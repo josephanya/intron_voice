@@ -73,6 +73,25 @@ class IntronHttpRequest {
 
   /// Multipart file fields.
   final List<IntronMultipartFile> multipartFiles;
+
+  /// Creates a copy of this request with selected fields replaced.
+  IntronHttpRequest copyWith({
+    IntronHttpMethod? method,
+    Uri? url,
+    Map<String, String>? headers,
+    Uint8List? body,
+    List<IntronMultipartField>? multipartFields,
+    List<IntronMultipartFile>? multipartFiles,
+  }) {
+    return IntronHttpRequest(
+      method: method ?? this.method,
+      url: url ?? this.url,
+      headers: headers ?? this.headers,
+      body: body ?? this.body,
+      multipartFields: multipartFields ?? this.multipartFields,
+      multipartFiles: multipartFiles ?? this.multipartFiles,
+    );
+  }
 }
 
 /// Transport-independent HTTP response.
