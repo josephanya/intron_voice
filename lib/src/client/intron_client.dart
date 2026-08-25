@@ -1,7 +1,11 @@
 import '../errors/intron_exceptions.dart';
 import '../logging/intron_logger.dart';
+import '../stt/intron_stt_client.dart';
+import '../stt/stt_file_models.dart';
 import '../transport/intron_http_transport.dart';
+import '../transport/intron_http_client.dart';
 import '../transport/intron_web_socket_transport.dart';
+import '../utilities/intron_cancellation_token.dart';
 import '../utilities/intron_clock.dart';
 import 'intron_client_config.dart';
 
@@ -46,6 +50,72 @@ class IntronClient {
     }
 
     return <String, String>{'Authorization': 'Bearer $token'};
+  }
+
+  /// Creates an STT client for speech-to-text APIs.
+  IntronSttClient get stt {
+    final transport = httpTransport;
+    if (transport == null) {
+      throw const IntronProtocolException(
+        'An HTTP transport is required to use STT APIs.',
+      );
+    }
+
+    return IntronSttClient(
+      httpClient: IntronHttpClient(
+        config: config,
+        transport: transport,
+        clock: clock,
+        authorizationHeaders: resolveAuthorizationHeaders,
+        logger: logger,
+      ),
+      clock: clock,
+    );
+  }
+
+  /// Uploads an audio file for asynchronous transcription.
+  Future<SttJob> uploadAudioFile({
+    required SttAudioFile audioFile,
+    SttUploadOptions options = const SttUploadOptions(),
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return stt.uploadAudioFile(
+      audioFile: audioFile,
+      options: options,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Gets the current status for an asynchronous STT file job.
+  Future<SttJobStatus> getFileStatus(
+    String fileId, {
+    bool structuredPostProcessing = false,
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return stt.getFileStatus(
+      fileId,
+      structuredPostProcessing: structuredPostProcessing,
+      cancellationToken: cancellationToken,
+    );
+  }
+
+  /// Waits until asynchronous file transcription reaches a terminal state.
+  Future<SttResult> waitForTranscription({
+    required String fileId,
+    Duration pollingInterval = const Duration(seconds: 2),
+    Duration timeout = const Duration(minutes: 10),
+    bool structuredPostProcessing = false,
+    SttStatusCallback? onStatus,
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return stt.waitForTranscription(
+      fileId: fileId,
+      pollingInterval: pollingInterval,
+      timeout: timeout,
+      structuredPostProcessing: structuredPostProcessing,
+      onStatus: onStatus,
+      cancellationToken: cancellationToken,
+    );
   }
 
   /// Releases resources owned by this client.

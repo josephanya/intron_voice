@@ -5,10 +5,9 @@ for the Intron Voice API. The package is designed for Flutter and server-side
 Dart applications, but it does not own microphone capture, audio playback,
 patient data storage, or application UI.
 
-This repository is currently at Phase 0 of the SDK implementation plan. It
-contains the public package contract, injectable transport interfaces, typed
-exceptions, logger redaction primitives, tests, and CI. API endpoint behavior
-will be implemented in later phases.
+This repository currently includes the public package contract, typed
+authentication and error primitives, injectable transport interfaces, shared HTTP
+retry/cancellation behavior, and asynchronous STT file transcription APIs.
 
 ## Installation
 
@@ -73,6 +72,44 @@ Retries are limited by `IntronRetryPolicy`. Idempotent requests may retry
 temporary connection failures, HTTP 408, HTTP 429, and HTTP 502/503/504.
 Non-idempotent requests are not retried unless explicitly configured. Callers can
 cancel retry waiting with `IntronCancellationTokenSource`.
+
+## Asynchronous STT File Transcription
+
+Use `uploadAudioFile` to queue a supported audio file, `getFileStatus` to read
+the current server status, and `waitForTranscription` to poll until the file is
+transcribed or fails. The SDK validates documented audio extensions and sends
+the required multipart fields `audio_file_name` and `audio_file_blob`.
+
+```dart
+import 'package:intron_voice/intron_voice.dart';
+
+Future<void> transcribeVisit(
+	IntronHttpTransport transport,
+	IntronFileUploadSource source,
+) async {
+	final client = IntronClient(
+		config: IntronClientConfig(tokenProvider: MyTokenProvider()),
+		httpTransport: transport,
+	);
+
+	final job = await client.uploadAudioFile(
+		audioFile: SttAudioFile(source),
+		options: const SttUploadOptions(language: 'en'),
+	);
+
+	final result = await client.waitForTranscription(
+		fileId: job.fileId,
+		pollingInterval: const Duration(seconds: 2),
+		timeout: const Duration(minutes: 30),
+	);
+
+	print(result.transcript);
+}
+```
+
+Default uploads request transcription only. Documented post-processing fields can
+be enabled explicitly through `SttUploadOptions`, and status polling can request
+structured post-processing results with `structuredPostProcessing: true`.
 
 ## Development
 

@@ -8,3 +8,5 @@
     normalization, safe error mapping, and redaction tests.
 * Add Phase 2 shared HTTP client primitives with JSON requests, multipart
     request support, bounded retries, cancellation tokens, and disposal tests.
+* Add Phase 3 asynchronous STT file upload, status polling, typed transcription
+    models, processing-failure errors, and fake-transport tests.

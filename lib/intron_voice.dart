@@ -6,6 +6,8 @@ export 'src/client/intron_client.dart';
 export 'src/client/intron_client_config.dart';
 export 'src/errors/intron_exceptions.dart';
 export 'src/logging/intron_logger.dart';
+export 'src/stt/intron_stt_client.dart';
+export 'src/stt/stt_file_models.dart';
 export 'src/transport/intron_file_upload_source.dart';
 export 'src/transport/intron_http_client.dart';
 export 'src/transport/intron_http_transport.dart';

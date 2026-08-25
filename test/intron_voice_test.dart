@@ -294,6 +294,260 @@ void main() {
     expect(request.headers['Authorization'], 'Bearer test-development-key');
   });
 
+  test('STT upload builds multipart request and parses queued job', () async {
+    final uploadSource = _UnreadUploadSource(fileName: 'visit.wav');
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{
+            'file_id': 'file-123',
+            'processing_status': 'FILE_QUEUED',
+            'audio_file_name': 'visit.wav',
+          },
+          headers: const <String, String>{'X-Request-Id': 'request-123'},
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final job = await client.uploadAudioFile(
+      audioFile: SttAudioFile(uploadSource),
+    );
+
+    expect(job.fileId, 'file-123');
+    expect(job.status, SttProcessingStatus.fileQueued);
+    expect(job.audioFileName, 'visit.wav');
+    expect(job.metadata.requestId, 'request-123');
+    final request = transport.requests.single;
+    expect(request.method, IntronHttpMethod.post);
+    expect(
+      request.url.toString(),
+      'https://infer.voice.intron.io/file/v1/upload',
+    );
+    expect(request.multipartFields, hasLength(1));
+    expect(request.multipartFields.single.name, 'audio_file_name');
+    expect(request.multipartFields.single.value, 'visit.wav');
+    expect(request.multipartFiles.single.name, 'audio_file_blob');
+    expect(request.multipartFiles.single.source, same(uploadSource));
+    expect(uploadSource.openReadCount, 0);
+  });
+
+  test('STT upload passes documented optional fields only when requested',
+      () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'id': 'file-123',
+          'status': 'FILE_PENDING',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    await client.uploadAudioFile(
+      audioFile: SttAudioFile(
+        _MemoryUploadSource(
+          fileName: 'visit.mp3',
+          bytes: Uint8List.fromList(<int>[1]),
+        ),
+      ),
+      options: const SttUploadOptions(
+        language: 'en',
+        enableDiarization: true,
+        templateId: 'template-123',
+        category: 'file_category_telehealth',
+        postProcessingOptions: <String, String>{'get_summary': 'TRUE'},
+      ),
+    );
+
+    final fields = <String, String>{
+      for (final field in transport.requests.single.multipartFields)
+        field.name: field.value,
+    };
+    expect(fields['audio_file_name'], 'visit.mp3');
+    expect(fields['use_language_asr_input'], 'en');
+    expect(fields['use_diarization'], 'TRUE');
+    expect(fields['use_template_id'], 'template-123');
+    expect(fields['use_category'], 'file_category_telehealth');
+    expect(fields['get_summary'], 'TRUE');
+  });
+
+  test('STT file status parses transcript results and structured query',
+      () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{
+            'fileId': 'file-123',
+            'status': 'FILE_TRANSCRIBED',
+            'transcript_text': 'Patient is stable.',
+            'processed_duration': 12.5,
+            'structured_post_processing': <String, Object?>{
+              'summary': 'Stable patient',
+            },
+          },
+          headers: const <String, String>{'Retry-After': '4'},
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final status = await client.getFileStatus(
+      'file-123',
+      structuredPostProcessing: true,
+    );
+
+    expect(status.status, SttProcessingStatus.fileTranscribed);
+    expect(status.transcript, 'Patient is stable.');
+    expect(status.processedDuration, const Duration(milliseconds: 12500));
+    expect(status.structuredPostProcessing, isA<Map<String, Object?>>());
+    expect(status.metadata.retryAfter, const Duration(seconds: 4));
+    expect(
+      transport.requests.single.url.toString(),
+      'https://infer.voice.intron.io/file/v1/status/file-123?get_structured_post_processing=t',
+    );
+  });
+
+  test('STT polling returns completed transcription after transitions',
+      () async {
+    final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'file_id': 'file-123',
+          'processing_status': 'FILE_QUEUED',
+        }),
+        _jsonResponse(<String, Object?>{
+          'file_id': 'file-123',
+          'processing_status': 'FILE_PROCESSING',
+        }),
+        _jsonResponse(<String, Object?>{
+          'file_id': 'file-123',
+          'processing_status': 'FILE_TRANSCRIBED',
+          'transcript': 'Completed transcript.',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport, clock: clock);
+    final statuses = <SttProcessingStatus>[];
+
+    final result = await client.waitForTranscription(
+      fileId: 'file-123',
+      pollingInterval: const Duration(seconds: 1),
+      onStatus: (status) => statuses.add(status.status),
+    );
+
+    expect(result.transcript, 'Completed transcript.');
+    expect(statuses, const <SttProcessingStatus>[
+      SttProcessingStatus.fileQueued,
+      SttProcessingStatus.fileProcessing,
+      SttProcessingStatus.fileTranscribed,
+    ]);
+    expect(clock.delays, const <Duration>[
+      Duration(seconds: 1),
+      Duration(seconds: 1),
+    ]);
+  });
+
+  test('STT polling timeout is typed', () async {
+    final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'file_id': 'file-123',
+          'processing_status': 'FILE_PROCESSING',
+        }),
+        _jsonResponse(<String, Object?>{
+          'file_id': 'file-123',
+          'processing_status': 'FILE_PENDING',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport, clock: clock);
+
+    await expectLater(
+      client.waitForTranscription(
+        fileId: 'file-123',
+        pollingInterval: const Duration(seconds: 2),
+        timeout: const Duration(seconds: 3),
+      ),
+      throwsA(isA<IntronTimeoutException>()),
+    );
+  });
+
+  test('STT failed processing is typed', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'file_id': 'file-123',
+          'processing_status': 'FILE_PROCESSING_FAILED',
+          'failure_message': 'Audio could not be processed.',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    await expectLater(
+      client.waitForTranscription(fileId: 'file-123'),
+      throwsA(
+        isA<SttProcessingFailedException>()
+            .having((error) => error.fileId, 'fileId', 'file-123')
+            .having(
+              (error) => error.message,
+              'message',
+              'Audio could not be processed.',
+            ),
+      ),
+    );
+  });
+
+  test('STT status honors rate-limit retry-after through HTTP client',
+      () async {
+    final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{'message': 'Too many requests'},
+          statusCode: 429,
+          headers: const <String, String>{'Retry-After': '5'},
+        ),
+        _jsonResponse(<String, Object?>{
+          'file_id': 'file-123',
+          'processing_status': 'FILE_TRANSCRIBED',
+          'transcript': 'Done.',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport, clock: clock);
+
+    final status = await client.getFileStatus('file-123');
+
+    expect(status.transcript, 'Done.');
+    expect(transport.requests, hasLength(2));
+    expect(clock.delays, const <Duration>[Duration(seconds: 5)]);
+  });
+
+  test('STT audio file validates supported formats', () {
+    expect(
+      () => SttAudioFile(
+        _MemoryUploadSource(
+          fileName: 'notes.txt',
+          bytes: Uint8List.fromList(<int>[1]),
+        ),
+      ),
+      throwsA(isA<IntronProtocolException>()),
+    );
+    expect(
+      SttAudioFile(
+        _MemoryUploadSource(
+          fileName: 'VISIT.FLAC',
+          bytes: Uint8List.fromList(<int>[1]),
+        ),
+      ).source.fileName,
+      'VISIT.FLAC',
+    );
+  });
+
   test('retry-after is honored for rate-limited requests', () async {
     final clock = _RecordingClock(DateTime.utc(2026, 1, 1));
     final transport = _RecordingHttpTransport(
@@ -530,6 +784,17 @@ IntronHttpClient _httpClient(
   );
 }
 
+IntronClient _sdkClient(
+  _RecordingHttpTransport transport, {
+  IntronClock? clock,
+}) {
+  return IntronClient(
+    config: IntronClientConfig(apiKey: 'test-development-key'),
+    httpTransport: transport,
+    clock: clock ?? _RecordingClock(DateTime.utc(2026, 1, 1)),
+  );
+}
+
 IntronHttpResponse _jsonResponse(
   Map<String, Object?> body, {
   int statusCode = 200,
@@ -590,6 +855,24 @@ final class _MemoryUploadSource implements IntronFileUploadSource {
 
   @override
   Stream<Uint8List> openRead() => Stream<Uint8List>.value(_bytes);
+}
+
+final class _UnreadUploadSource implements IntronFileUploadSource {
+  _UnreadUploadSource({required this.fileName});
+
+  int openReadCount = 0;
+
+  @override
+  final String fileName;
+
+  @override
+  int? get length => null;
+
+  @override
+  Stream<Uint8List> openRead() {
+    openReadCount += 1;
+    return const Stream<Uint8List>.empty();
+  }
 }
 
 final class _RecordingHttpTransport implements IntronHttpTransport {
