@@ -7,6 +7,23 @@ capture or audio playback.
 
 Official API documentation is available at https://docs.voice.intron.io/.
 
+## What This Package Provides
+
+This package is the core SDK. It gives you typed Dart APIs for Intron Voice, but
+it deliberately does not bundle a concrete HTTP client, WebSocket client,
+microphone recorder, audio player, Flutter widgets, or platform permissions.
+
+You provide these pieces from your app:
+
+- `IntronHttpTransport` for REST calls such as file upload, STT status, and TTS.
+- `IntronWebSocketTransport` for streaming STT and streaming TTS.
+- `IntronFileUploadSource` for audio bytes when uploading files.
+- Microphone capture and audio playback, if your app needs them.
+
+This keeps the SDK usable from Flutter, server-side Dart, tests, and command
+line tools. A Flutter app can use this package directly, but Flutter-specific
+recording, playback, permissions, and lifecycle handling stay in the host app.
+
 ## Installation
 
 Add the package after publication, or depend on this repository during local
@@ -16,6 +33,97 @@ development.
 dependencies:
   intron_voice: ^0.0.1
 ```
+
+For local development before publication, use a path dependency:
+
+```yaml
+dependencies:
+  intron_voice:
+    path: ../intron_voice
+```
+
+or a Git dependency:
+
+```yaml
+dependencies:
+  intron_voice:
+    git:
+      url: https://github.com/intron-health/intron_voice_dart.git
+```
+
+## Quickstart
+
+The shortest useful flow is: create a client, provide an HTTP transport, provide
+an upload source, submit audio, and poll for the transcript.
+
+```dart
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:intron_voice/intron_voice.dart';
+
+Future<void> main() async {
+  final transport = MyHttpTransport();
+  final client = IntronClient(
+    config: IntronClientConfig(
+      tokenProvider: MyTokenProvider(),
+    ),
+    httpTransport: transport,
+  );
+
+  try {
+    final job = await client.uploadAudioFile(
+      audioFile: SttAudioFile(
+        LocalFileUploadSource(File('audio/visit.wav')),
+      ),
+      options: SttUploadOptions.forLanguage(IntronLanguage.english),
+    );
+
+    final result = await client.waitForTranscription(
+      fileId: job.fileId,
+      pollingInterval: const Duration(seconds: 2),
+      timeout: const Duration(minutes: 30),
+    );
+
+    print(result.transcript);
+  } on IntronRateLimitException catch (error) {
+    print('Rate limited. Retry after: ${error.retryAfter}');
+  } on IntronApiException catch (error) {
+    print('Intron request failed: ${error.message}');
+  } finally {
+    await client.dispose();
+  }
+}
+
+final class MyTokenProvider implements IntronTokenProvider {
+  @override
+  Future<String> resolveToken() async {
+    return fetchShortLivedTokenFromYourBackend();
+  }
+}
+
+final class LocalFileUploadSource implements IntronFileUploadSource {
+  LocalFileUploadSource(this.file);
+
+  final File file;
+
+  @override
+  String get fileName => file.uri.pathSegments.last;
+
+  @override
+  int? get length => file.lengthSync();
+
+  @override
+  Stream<Uint8List> openRead() {
+    return file.openRead().map(Uint8List.fromList);
+  }
+}
+```
+
+`MyHttpTransport` is your adapter from `IntronHttpRequest` to whichever HTTP
+client your app already uses. The SDK owns request modeling, authentication,
+retry metadata, typed parsing, and errors; your transport only sends bytes and
+returns `IntronHttpResponse`.
 
 ## Authentication
 
@@ -51,6 +159,33 @@ final class MyTokenProvider implements IntronTokenProvider {
 
 Configuration strings, exceptions, and logging helpers redact credentials before
 exposing diagnostics.
+
+## Providing Transports
+
+The SDK depends on small transport interfaces instead of a bundled networking
+stack. That lets you use `dart:io`, `package:http`, Dio, browser networking, a
+Flutter plugin, or fakes in tests.
+
+An HTTP adapter must:
+
+- send the method, URL, headers, body, multipart fields, and multipart files
+  from `IntronHttpRequest`;
+- return the status code, headers, and response bytes as `IntronHttpResponse`;
+- avoid logging `Authorization` headers or request bodies containing sensitive
+  content;
+- implement `close()` if it owns resources.
+
+A WebSocket adapter must:
+
+- connect to the URL and headers in `IntronWebSocketRequest`;
+- expose incoming server messages through `messages`;
+- send JSON text through `addText`;
+- close the socket from `close()`.
+
+For file uploads, implement `IntronFileUploadSource`. On native/server Dart,
+the local-file implementation from the quickstart is enough. In Flutter mobile,
+you can wrap a file selected by your picker or recorder. In Flutter web, wrap
+browser bytes and return a `Stream<Uint8List>`.
 
 ## Languages And Voices
 
@@ -271,7 +406,11 @@ final future = client.waitForTranscription(
 );
 
 cancellation.cancel();
-await future;
+try {
+  await future;
+} on IntronRequestCancelledException {
+  // The operation was cancelled by the caller.
+}
 ```
 
 Always call `dispose()` on streaming sessions that you stop early, and call
@@ -309,15 +448,13 @@ record requests and return deterministic responses, without calling the live
 service.
 
 ```dart
-final transport = RecordingHttpTransport(
-  response: IntronHttpResponse(
+final transport = FakeHttpTransport(
+  IntronHttpResponse(
     statusCode: 200,
     headers: <String, String>{'content-type': 'application/json'},
     body: utf8.encode(jsonEncode(<String, Object?>{
-      'data': <String, Object?>{
-        'file_id': 'file-1',
-        'processing_status': 'FILE_QUEUED',
-      },
+      'file_id': 'file-1',
+      'processing_status': 'FILE_QUEUED',
     })),
   ),
 );
@@ -326,10 +463,56 @@ final client = IntronClient(
   config: IntronClientConfig(apiKey: 'test-key'),
   httpTransport: transport,
 );
+final memoryUploadSource = MemoryUploadSource(
+  fileName: 'sample.wav',
+  bytes: Uint8List.fromList(<int>[1, 2, 3]),
+);
+
+final job = await client.uploadAudioFile(
+  audioFile: SttAudioFile(memoryUploadSource),
+);
+
+expect(job.fileId, 'file-1');
+expect(transport.requests.single.headers['Authorization'], 'Bearer test-key');
+
+final class FakeHttpTransport implements IntronHttpTransport {
+  FakeHttpTransport(this.response);
+
+  final IntronHttpResponse response;
+  final List<IntronHttpRequest> requests = <IntronHttpRequest>[];
+
+  @override
+  Future<IntronHttpResponse> send(IntronHttpRequest request) async {
+    requests.add(request);
+    return response;
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
+final class MemoryUploadSource implements IntronFileUploadSource {
+  MemoryUploadSource({required this.fileName, required Uint8List bytes})
+      : _bytes = bytes;
+
+  final Uint8List _bytes;
+
+  @override
+  final String fileName;
+
+  @override
+  int? get length => _bytes.length;
+
+  @override
+  Stream<Uint8List> openRead() => Stream<Uint8List>.value(_bytes);
+}
 ```
 
 For WebSocket tests, fake `IntronWebSocketTransport.connect`, capture outgoing
 text messages, and push documented JSON messages into the connection stream.
+
+The repository test suite contains fuller fake HTTP and WebSocket transports if
+you want examples of retry, streaming, and cancellation tests.
 
 ## Development
 
