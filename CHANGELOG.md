@@ -10,3 +10,5 @@
     request support, bounded retries, cancellation tokens, and disposal tests.
 * Add Phase 3 asynchronous STT file upload, status polling, typed transcription
     models, processing-failure errors, and fake-transport tests.
+* Add Phase 4 synchronous STT file upload with 120-second duration enforcement,
+    503 continuation IDs, option encoding, and fake-transport tests.

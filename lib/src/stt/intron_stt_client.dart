@@ -60,6 +60,83 @@ class IntronSttClient {
     );
   }
 
+  /// Uploads an audio file for synchronous transcription.
+  Future<SttResult> transcribeAudioFileSync({
+    required SttAudioFile audioFile,
+    SttUploadOptions options = const SttUploadOptions(),
+    IntronCancellationToken? cancellationToken,
+  }) async {
+    SttAudioFile.validateDuration(audioFile.duration);
+
+    final response = await httpClient.sendMultipart(
+      path: '/file/v1/upload/sync',
+      fields: <IntronMultipartField>[
+        IntronMultipartField(
+          name: 'audio_file_name',
+          value: audioFile.source.fileName,
+        ),
+        ..._optionFields(options),
+      ],
+      files: <IntronMultipartFile>[
+        IntronMultipartFile(
+          name: 'audio_file_blob',
+          source: audioFile.source,
+        ),
+      ],
+      acceptedStatusCodes: const <int>{400, 503},
+      cancellationToken: cancellationToken,
+    );
+
+    final body = _responseDataObject(response.body);
+    if (response.statusCode == 400) {
+      throw SttAudioDurationLimitException(
+        _optionalString(body, const <String>['message', 'error', 'detail']) ??
+            'Synchronous STT file transcription supports audio of 120 seconds or less.',
+        duration: audioFile.duration,
+        maxDuration: SttAudioFile.maxSyncDuration,
+        statusCode: response.statusCode,
+        requestId: _metadata(response).requestId,
+      );
+    }
+
+    final fileId = _requiredString(body, const <String>[
+      'file_id',
+      'fileId',
+      'id',
+    ]);
+    final status = _statusValue(body);
+    final metadata = _metadata(response);
+
+    if (response.statusCode == 503) {
+      return SttResult(
+        fileId: fileId,
+        status: status,
+        transcript: '',
+        audioFileName: _audioFileName(body),
+        processedDuration: _durationValue(body),
+        structuredPostProcessing: _structuredPostProcessing(body),
+        continuationFileId: fileId,
+        metadata: metadata,
+      );
+    }
+
+    return SttResult(
+      fileId: fileId,
+      status: status,
+      transcript: _optionalString(body, const <String>[
+            'audio_transcript',
+            'transcript',
+            'transcript_text',
+            'text',
+          ]) ??
+          '',
+      audioFileName: _audioFileName(body),
+      processedDuration: _durationValue(body),
+      structuredPostProcessing: _structuredPostProcessing(body),
+      metadata: metadata,
+    );
+  }
+
   /// Gets the current status for an asynchronous STT file job.
   Future<SttJobStatus> getFileStatus(
     String fileId, {
@@ -117,6 +194,7 @@ class IntronSttClient {
           audioFileName: status.audioFileName,
           processedDuration: status.processedDuration,
           structuredPostProcessing: status.structuredPostProcessing,
+          continuationFileId: null,
           metadata: status.metadata,
         );
       }
@@ -177,21 +255,15 @@ class IntronSttClient {
           _optionalString(body, const <String>['file_id', 'fileId', 'id']) ??
               fallbackFileId,
       status: _statusValue(body),
-      audioFileName: _optionalString(body, const <String>[
-        'audio_file_name',
-        'audioFileName',
-        'file_name',
-      ]),
+      audioFileName: _audioFileName(body),
       transcript: _optionalString(body, const <String>[
+        'audio_transcript',
         'transcript',
         'transcript_text',
         'text',
       ]),
       processedDuration: _durationValue(body),
-      structuredPostProcessing: body['structured_post_processing'] ??
-          body['structuredPostProcessing'] ??
-          body['post_processing'] ??
-          body['postProcessing'],
+      structuredPostProcessing: _structuredPostProcessing(body),
       failureMessage: _optionalString(body, const <String>[
         'failure_message',
         'failureMessage',
@@ -210,6 +282,16 @@ class IntronSttClient {
       retryAfter: _retryAfter(response.headers),
     );
   }
+}
+
+Map<String, Object?> _responseDataObject(List<int> body) {
+  final decoded = _decodeObject(body);
+  final data = decoded['data'];
+  if (data is Map<String, Object?>) {
+    return <String, Object?>{...decoded, ...data};
+  }
+
+  return decoded;
 }
 
 Map<String, Object?> _decodeObject(List<int> body) {
@@ -267,6 +349,8 @@ SttProcessingStatus _statusValue(Map<String, Object?> body) {
 Duration? _durationValue(Map<String, Object?> body) {
   final value = body['processed_duration'] ??
       body['processedDuration'] ??
+      body['processed_audio_duration_in_seconds'] ??
+      body['processedAudioDurationInSeconds'] ??
       body['duration'] ??
       body['audio_duration'];
   if (value is int) {
@@ -283,6 +367,21 @@ Duration? _durationValue(Map<String, Object?> body) {
   }
 
   return null;
+}
+
+String? _audioFileName(Map<String, Object?> body) {
+  return _optionalString(body, const <String>[
+    'audio_file_name',
+    'audioFileName',
+    'file_name',
+  ]);
+}
+
+Object? _structuredPostProcessing(Map<String, Object?> body) {
+  return body['structured_post_processing'] ??
+      body['structuredPostProcessing'] ??
+      body['post_processing'] ??
+      body['postProcessing'];
 }
 
 Duration? _retryAfter(Map<String, String> headers) {

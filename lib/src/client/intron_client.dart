@@ -86,6 +86,19 @@ class IntronClient {
     );
   }
 
+  /// Uploads an audio file for synchronous transcription.
+  Future<SttResult> transcribeAudioFileSync({
+    required SttAudioFile audioFile,
+    SttUploadOptions options = const SttUploadOptions(),
+    IntronCancellationToken? cancellationToken,
+  }) {
+    return stt.transcribeAudioFileSync(
+      audioFile: audioFile,
+      options: options,
+      cancellationToken: cancellationToken,
+    );
+  }
+
   /// Gets the current status for an asynchronous STT file job.
   Future<SttJobStatus> getFileStatus(
     String fileId, {

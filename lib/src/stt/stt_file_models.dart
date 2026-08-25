@@ -151,6 +151,7 @@ class SttResult {
     this.audioFileName,
     this.processedDuration,
     this.structuredPostProcessing,
+    this.continuationFileId,
     this.metadata = const SttRequestMetadata(),
   });
 
@@ -172,6 +173,9 @@ class SttResult {
   /// Optional structured post-processing data.
   final Object? structuredPostProcessing;
 
+  /// File ID returned by sync timeout responses for async continuation.
+  final String? continuationFileId;
+
   /// Safe response metadata.
   final SttRequestMetadata metadata;
 }
@@ -179,9 +183,13 @@ class SttResult {
 /// Upload source with STT-specific file format validation.
 class SttAudioFile {
   /// Creates an STT audio file upload input.
-  SttAudioFile(this.source) {
+  SttAudioFile(this.source, {this.duration}) {
     validateFileName(source.fileName);
+    validateDuration(duration);
   }
+
+  /// Maximum duration supported by the synchronous file transcription endpoint.
+  static const Duration maxSyncDuration = Duration(seconds: 120);
 
   /// Supported asynchronous STT file extensions.
   static const Set<String> supportedExtensions = <String>{
@@ -197,6 +205,9 @@ class SttAudioFile {
   /// Upload source for file bytes.
   final IntronFileUploadSource source;
 
+  /// Known audio duration, when available to the caller.
+  final Duration? duration;
+
   /// Validates that [fileName] has a supported audio file extension.
   static void validateFileName(String fileName) {
     final lowerName = fileName.toLowerCase();
@@ -207,6 +218,39 @@ class SttAudioFile {
       );
     }
   }
+
+  /// Validates that [duration] can be submitted to the sync endpoint.
+  static void validateDuration(Duration? duration) {
+    if (duration != null && duration > maxSyncDuration) {
+      throw SttAudioDurationLimitException(
+        'Synchronous STT file transcription supports audio of 120 seconds or less.',
+        duration: duration,
+        maxDuration: maxSyncDuration,
+      );
+    }
+  }
+}
+
+/// Exception thrown when sync STT audio exceeds the documented duration limit.
+class SttAudioDurationLimitException extends IntronProtocolException {
+  /// Creates a duration-limit exception.
+  const SttAudioDurationLimitException(
+    super.message, {
+    required this.maxDuration,
+    this.duration,
+    super.statusCode,
+    super.serverErrorCode,
+    super.retryAfter,
+    super.requestId,
+    super.isRetryable,
+    super.cause,
+  });
+
+  /// Submitted audio duration, when known.
+  final Duration? duration;
+
+  /// Maximum duration supported by the sync endpoint.
+  final Duration maxDuration;
 }
 
 /// Exception thrown when asynchronous file processing fails.

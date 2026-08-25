@@ -372,6 +372,172 @@ void main() {
     expect(fields['get_summary'], 'TRUE');
   });
 
+  test('STT sync upload parses successful transcription response', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{
+            'file_id': 'file-123',
+            'processing_status': 'FILE_TRANSCRIBED',
+            'audio_file_name': 'visit.wav',
+            'audio_transcript': 'hello world',
+            'processed_audio_duration_in_seconds': 20,
+          },
+          'message': 'file status found',
+          'status': 'Ok',
+        }),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final result = await client.transcribeAudioFileSync(
+      audioFile: SttAudioFile(
+        _MemoryUploadSource(
+          fileName: 'visit.wav',
+          bytes: Uint8List.fromList(<int>[1, 2, 3]),
+        ),
+        duration: const Duration(seconds: 20),
+      ),
+    );
+
+    expect(result.fileId, 'file-123');
+    expect(result.status, SttProcessingStatus.fileTranscribed);
+    expect(result.transcript, 'hello world');
+    expect(result.audioFileName, 'visit.wav');
+    expect(result.processedDuration, const Duration(seconds: 20));
+    expect(result.continuationFileId, isNull);
+    expect(
+      transport.requests.single.url.toString(),
+      'https://infer.voice.intron.io/file/v1/upload/sync',
+    );
+  });
+
+  test('STT sync upload preserves 503 timeout file id for async status',
+      () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{
+            'data': <String, Object?>{
+              'file_id': 'file-123',
+              'processing_status': 'FILE_PROCESSING',
+              'audio_file_name': 'visit.wav',
+            },
+            'message': 'processing time-out',
+          },
+          statusCode: 503,
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    final result = await client.transcribeAudioFileSync(
+      audioFile: SttAudioFile(
+        _MemoryUploadSource(
+          fileName: 'visit.wav',
+          bytes: Uint8List.fromList(<int>[1]),
+        ),
+      ),
+    );
+
+    expect(result.status, SttProcessingStatus.fileProcessing);
+    expect(result.transcript, isEmpty);
+    expect(result.continuationFileId, 'file-123');
+  });
+
+  test('STT sync upload rejects known audio longer than 120 seconds', () {
+    final transport = _RecordingHttpTransport(responses: const <Object>[]);
+    final client = _sdkClient(transport);
+
+    expect(
+      () => client.transcribeAudioFileSync(
+        audioFile: SttAudioFile(
+          _MemoryUploadSource(
+            fileName: 'visit.wav',
+            bytes: Uint8List.fromList(<int>[1]),
+          ),
+          duration: const Duration(seconds: 121),
+        ),
+      ),
+      throwsA(
+        isA<SttAudioDurationLimitException>().having(
+          (error) => error.maxDuration,
+          'maxDuration',
+          SttAudioFile.maxSyncDuration,
+        ),
+      ),
+    );
+    expect(transport.requests, isEmpty);
+  });
+
+  test('STT sync upload maps service duration-limit response', () async {
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(
+          <String, Object?>{
+            'message': 'max audio duration is 120 seconds',
+            'status': 'Bad Request',
+          },
+          statusCode: 400,
+        ),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    await expectLater(
+      client.transcribeAudioFileSync(
+        audioFile: SttAudioFile(
+          _MemoryUploadSource(
+            fileName: 'visit.wav',
+            bytes: Uint8List.fromList(<int>[1]),
+          ),
+        ),
+      ),
+      throwsA(
+        isA<SttAudioDurationLimitException>()
+            .having((error) => error.statusCode, 'statusCode', 400)
+            .having(
+              (error) => error.message,
+              'message',
+              'max audio duration is 120 seconds',
+            ),
+      ),
+    );
+  });
+
+  test('STT sync upload encodes language diarization and multipart fields',
+      () async {
+    final uploadSource = _UnreadUploadSource(fileName: 'visit.m4a');
+    final transport = _RecordingHttpTransport(
+      responses: <Object>[
+        _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{
+            'file_id': 'file-123',
+            'processing_status': 'FILE_TRANSCRIBED',
+            'audio_transcript': 'done',
+          },
+        }),
+      ],
+    );
+    final client = _sdkClient(transport);
+
+    await client.transcribeAudioFileSync(
+      audioFile: SttAudioFile(uploadSource),
+      options: const SttUploadOptions(language: 'sw', enableDiarization: false),
+    );
+
+    final request = transport.requests.single;
+    final fields = <String, String>{
+      for (final field in request.multipartFields) field.name: field.value,
+    };
+    expect(request.multipartFiles.single.name, 'audio_file_blob');
+    expect(request.multipartFiles.single.source, same(uploadSource));
+    expect(fields['audio_file_name'], 'visit.m4a');
+    expect(fields['use_language_asr_input'], 'sw');
+    expect(fields['use_diarization'], 'FALSE');
+    expect(uploadSource.openReadCount, 0);
+  });
+
   test('STT file status parses transcript results and structured query',
       () async {
     final transport = _RecordingHttpTransport(

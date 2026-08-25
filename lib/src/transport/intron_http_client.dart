@@ -52,6 +52,7 @@ class IntronHttpClient {
     Object? jsonBody,
     Map<String, String> headers = const <String, String>{},
     Map<String, String> queryParameters = const <String, String>{},
+    Set<int> acceptedStatusCodes = const <int>{},
     bool idempotent = true,
     IntronCancellationToken? cancellationToken,
   }) {
@@ -69,6 +70,7 @@ class IntronHttpClient {
         },
         body: body,
       ),
+      acceptedStatusCodes: acceptedStatusCodes,
       idempotent: idempotent,
       cancellationToken: cancellationToken,
     );
@@ -81,6 +83,7 @@ class IntronHttpClient {
     List<IntronMultipartFile> files = const <IntronMultipartFile>[],
     Map<String, String> headers = const <String, String>{},
     Map<String, String> queryParameters = const <String, String>{},
+    Set<int> acceptedStatusCodes = const <int>{},
     bool idempotent = false,
     IntronCancellationToken? cancellationToken,
   }) {
@@ -92,6 +95,7 @@ class IntronHttpClient {
         multipartFields: fields,
         multipartFiles: files,
       ),
+      acceptedStatusCodes: acceptedStatusCodes,
       idempotent: idempotent,
       cancellationToken: cancellationToken,
     );
@@ -100,6 +104,7 @@ class IntronHttpClient {
   /// Sends [request], applying authorization, error mapping, and retry policy.
   Future<IntronHttpResponse> send(
     IntronHttpRequest request, {
+    Set<int> acceptedStatusCodes = const <int>{},
     bool idempotent = true,
     IntronCancellationToken? cancellationToken,
   }) async {
@@ -120,7 +125,8 @@ class IntronHttpClient {
           ),
         );
 
-        if (response.statusCode < 400) {
+        if (response.statusCode < 400 ||
+            acceptedStatusCodes.contains(response.statusCode)) {
           return response;
         }
 

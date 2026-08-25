@@ -7,7 +7,8 @@ patient data storage, or application UI.
 
 This repository currently includes the public package contract, typed
 authentication and error primitives, injectable transport interfaces, shared HTTP
-retry/cancellation behavior, and asynchronous STT file transcription APIs.
+retry/cancellation behavior, and asynchronous and synchronous STT file
+transcription APIs.
 
 ## Installation
 
@@ -110,6 +111,32 @@ Future<void> transcribeVisit(
 Default uploads request transcription only. Documented post-processing fields can
 be enabled explicitly through `SttUploadOptions`, and status polling can request
 structured post-processing results with `structuredPostProcessing: true`.
+
+## Synchronous STT File Transcription
+
+Use `transcribeAudioFileSync` when the source audio is 120 seconds or less and a
+single request/response flow is appropriate. When the duration is known, pass it
+to `SttAudioFile`; the SDK rejects values over the documented sync limit before
+sending a request.
+
+```dart
+final result = await client.transcribeAudioFileSync(
+	audioFile: SttAudioFile(
+		source,
+		duration: const Duration(seconds: 90),
+	),
+	options: const SttUploadOptions(
+		language: 'en',
+		enableDiarization: true,
+	),
+);
+
+print(result.transcript);
+```
+
+If the service returns HTTP 503 after queueing the file, the SDK returns a typed
+`SttResult` with `continuationFileId` set. Use that ID with `getFileStatus` or
+`waitForTranscription` to continue through the asynchronous status endpoint.
 
 ## Development
 
