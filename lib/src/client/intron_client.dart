@@ -105,7 +105,7 @@ class IntronClient {
   /// Uploads an audio file for asynchronous transcription.
   Future<SttJob> uploadAudioFile({
     required SttAudioFile audioFile,
-    SttUploadOptions options = const SttUploadOptions(),
+    required SttUploadOptions options,
     IntronCancellationToken? cancellationToken,
   }) {
     return stt.uploadAudioFile(
@@ -118,7 +118,7 @@ class IntronClient {
   /// Uploads an audio file for synchronous transcription.
   Future<SttResult> transcribeAudioFileSync({
     required SttAudioFile audioFile,
-    SttUploadOptions options = const SttUploadOptions(),
+    required SttUploadOptions options,
     IntronCancellationToken? cancellationToken,
   }) {
     return stt.transcribeAudioFileSync(
@@ -213,7 +213,7 @@ class IntronClient {
   /// Starts a WebSocket STT streaming transcription session.
   Future<SttStreamingSession> startStreamingTranscription({
     required Stream<Uint8List> audioStream,
-    SttStreamingOptions options = const SttStreamingOptions(),
+    required SttStreamingOptions options,
     IntronCancellationToken? cancellationToken,
   }) {
     final transport = webSocketTransport;

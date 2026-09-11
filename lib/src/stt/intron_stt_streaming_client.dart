@@ -33,7 +33,7 @@ class IntronSttStreamingClient {
   /// Starts a WebSocket STT stream for [audioStream].
   Future<SttStreamingSession> startStreamingTranscription({
     required Stream<Uint8List> audioStream,
-    SttStreamingOptions options = const SttStreamingOptions(),
+    required SttStreamingOptions options,
     IntronCancellationToken? cancellationToken,
   }) async {
     options.validate();

@@ -45,7 +45,7 @@ enum SttProcessingStatus {
 class SttUploadOptions {
   /// Creates asynchronous STT upload options.
   const SttUploadOptions({
-    this.language,
+    required this.language,
     this.enableDiarization,
     this.templateId,
     this.category,
@@ -69,8 +69,8 @@ class SttUploadOptions {
     );
   }
 
-  /// Input language code passed as `use_language_asr_input`.
-  final String? language;
+  /// Required input language code passed as `use_language_asr_input`.
+  final String language;
 
   /// Whether diarized transcript output should be requested.
   final bool? enableDiarization;
@@ -83,6 +83,13 @@ class SttUploadOptions {
 
   /// Additional documented post-processing fields.
   final Map<String, String> postProcessingOptions;
+
+  /// Validates upload option values.
+  void validate() {
+    if (language.trim().isEmpty) {
+      throw const IntronProtocolException('STT language must not be empty.');
+    }
+  }
 }
 
 /// Metadata attached to STT file responses.

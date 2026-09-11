@@ -61,8 +61,11 @@ void main() {
       final firstChunk = Uint8List.fromList(List<int>.filled(1024, 1));
       final secondChunk = Uint8List.fromList(List<int>.filled(1024, 2));
 
-      final session = await _streamingClient(transport)
-          .startStreamingTranscription(audioStream: audioController.stream);
+      final session =
+          await _streamingClient(transport).startStreamingTranscription(
+        audioStream: audioController.stream,
+        options: const SttStreamingOptions(language: 'en'),
+      );
       connection.addServerMessage(
         jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
       );
@@ -100,6 +103,7 @@ void main() {
         textStream: textController.stream,
         options: const TtsStreamingOptions(
           voice: TtsVoiceConfig(
+            language: 'en',
             accent: 'swahili',
             gender: TtsVoiceGender.female,
           ),
@@ -160,6 +164,7 @@ void main() {
 
       final job = await sdkClient.uploadAudioFile(
         audioFile: SttAudioFile(uploadSource),
+        options: const SttUploadOptions(language: 'en'),
       );
       await _httpClient(transport, clock: clock).sendJson(
         method: IntronHttpMethod.get,
@@ -305,6 +310,7 @@ void main() {
 
     final session = await client.startStreamingTranscription(
       audioStream: audioController.stream,
+      options: const SttStreamingOptions(language: 'en'),
     );
     audioController.add(chunk);
     await _flushMicrotasks();
@@ -335,6 +341,7 @@ void main() {
 
     final session = await client.startStreamingTranscription(
       audioStream: audioController.stream,
+      options: const SttStreamingOptions(language: 'en'),
     );
     connection.addServerMessage(
       jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
@@ -362,6 +369,7 @@ void main() {
     final client = _streamingClient(transport);
     final session = await client.startStreamingTranscription(
       audioStream: const Stream<Uint8List>.empty(),
+      options: const SttStreamingOptions(language: 'en'),
     );
 
     final transcriptExpectation = expectLater(
@@ -401,6 +409,7 @@ void main() {
     final client = _streamingClient(transport);
     final session = await client.startStreamingTranscription(
       audioStream: const Stream<Uint8List>.empty(),
+      options: const SttStreamingOptions(language: 'en'),
     );
 
     final eventExpectation = expectLater(
@@ -437,6 +446,7 @@ void main() {
     final client = _streamingClient(transport);
     final session = await client.startStreamingTranscription(
       audioStream: const Stream<Uint8List>.empty(),
+      options: const SttStreamingOptions(language: 'en'),
     );
 
     connection.finishServerMessages();
@@ -447,7 +457,10 @@ void main() {
     final secondConnection = _FakeWebSocketConnection();
     final secondSession = await _streamingClient(
       _FakeWebSocketTransport(connection: secondConnection),
-    ).startStreamingTranscription(audioStream: const Stream<Uint8List>.empty());
+    ).startStreamingTranscription(
+      audioStream: const Stream<Uint8List>.empty(),
+      options: const SttStreamingOptions(language: 'en'),
+    );
 
     await secondSession.dispose();
 
@@ -461,6 +474,7 @@ void main() {
     final session =
         await _streamingClient(transport).startStreamingTranscription(
       audioStream: const Stream<Uint8List>.empty(),
+      options: const SttStreamingOptions(language: 'en'),
       cancellationToken: tokenSource.token,
     );
 
@@ -481,6 +495,7 @@ void main() {
     final session =
         await _streamingClient(transport).startStreamingTranscription(
       audioStream: stream,
+      options: const SttStreamingOptions(language: 'en'),
     );
     final eventExpectation = expectLater(
       session.events,
@@ -511,6 +526,7 @@ void main() {
 
     final session = await client.startStreamingTranscription(
       audioStream: audioController.stream,
+      options: const SttStreamingOptions(language: 'en'),
     );
     firstConnection.addServerMessage(
       jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
@@ -546,6 +562,7 @@ void main() {
 
     final session = await client.startStreamingTranscription(
       audioStream: audioController.stream,
+      options: const SttStreamingOptions(language: 'en'),
     );
     firstConnection.addServerMessage(
       jsonEncode(<String, Object?>{'message_type': 'SESSION_CREATED'}),
@@ -585,7 +602,10 @@ void main() {
     final session = await _streamingClient(
       transport,
       clock: clock,
-    ).startStreamingTranscription(audioStream: audioController.stream);
+    ).startStreamingTranscription(
+      audioStream: audioController.stream,
+      options: const SttStreamingOptions(language: 'en'),
+    );
 
     final transcriptExpectation = expectLater(
       session.transcriptEvents,
@@ -635,7 +655,10 @@ void main() {
     final session = await _streamingClient(
       transport,
       clock: clock,
-    ).startStreamingTranscription(audioStream: audioController.stream);
+    ).startStreamingTranscription(
+      audioStream: audioController.stream,
+      options: const SttStreamingOptions(language: 'en'),
+    );
 
     final stateExpectation = expectLater(
       session.stateEvents,
@@ -662,7 +685,10 @@ void main() {
     final connection = _FakeWebSocketConnection();
     final session = await _streamingClient(
       _FakeWebSocketTransport(connection: connection),
-    ).startStreamingTranscription(audioStream: const Stream<Uint8List>.empty());
+    ).startStreamingTranscription(
+      audioStream: const Stream<Uint8List>.empty(),
+      options: const SttStreamingOptions(language: 'en'),
+    );
 
     connection.finishServerMessages();
     await session.done;
@@ -707,6 +733,7 @@ void main() {
       textStream: textController.stream,
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -745,6 +772,7 @@ void main() {
       textStream: textController.stream,
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -784,6 +812,7 @@ void main() {
       textStream: const Stream<String>.empty(),
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -811,6 +840,7 @@ void main() {
       textStream: const Stream<String>.empty(),
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -860,6 +890,7 @@ void main() {
       textStream: const Stream<String>.empty(),
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -912,6 +943,7 @@ void main() {
       textStream: const Stream<String>.empty(),
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -935,6 +967,7 @@ void main() {
       textStream: stream,
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -971,6 +1004,7 @@ void main() {
       textStream: textController.stream,
       options: const TtsStreamingOptions(
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -1208,6 +1242,7 @@ void main() {
 
     final job = await client.uploadAudioFile(
       audioFile: SttAudioFile(uploadSource),
+      options: const SttUploadOptions(language: 'en'),
     );
 
     expect(job.fileId, 'file-123');
@@ -1220,9 +1255,11 @@ void main() {
       request.url.toString(),
       'https://infer.voice.intron.io/file/v1/upload',
     );
-    expect(request.multipartFields, hasLength(1));
-    expect(request.multipartFields.single.name, 'audio_file_name');
-    expect(request.multipartFields.single.value, 'visit.wav');
+    final fields = <String, String>{
+      for (final field in request.multipartFields) field.name: field.value,
+    };
+    expect(fields['audio_file_name'], 'visit.wav');
+    expect(fields['use_language_asr_input'], 'en');
     expect(request.multipartFiles.single.name, 'audio_file_blob');
     expect(request.multipartFiles.single.source, same(uploadSource));
     expect(uploadSource.openReadCount, 0);
@@ -1294,6 +1331,7 @@ void main() {
         ),
         duration: const Duration(seconds: 20),
       ),
+      options: const SttUploadOptions(language: 'en'),
     );
 
     expect(result.fileId, 'file-123');
@@ -1334,6 +1372,7 @@ void main() {
           bytes: Uint8List.fromList(<int>[1]),
         ),
       ),
+      options: const SttUploadOptions(language: 'en'),
     );
 
     expect(result.status, SttProcessingStatus.fileProcessing);
@@ -1354,6 +1393,7 @@ void main() {
           ),
           duration: const Duration(seconds: 121),
         ),
+        options: const SttUploadOptions(language: 'en'),
       ),
       throwsA(
         isA<SttAudioDurationLimitException>().having(
@@ -1388,6 +1428,7 @@ void main() {
             bytes: Uint8List.fromList(<int>[1]),
           ),
         ),
+        options: const SttUploadOptions(language: 'en'),
       ),
       throwsA(
         isA<SttAudioDurationLimitException>()
@@ -1678,6 +1719,7 @@ void main() {
       request: const TtsRequest(
         text: 'hello world',
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -1707,6 +1749,7 @@ void main() {
       request: const TtsRequest(
         text: 'hello world',
         voice: TtsVoiceConfig(
+          language: 'en',
           accent: 'swahili',
           gender: TtsVoiceGender.female,
         ),
@@ -1861,6 +1904,7 @@ void main() {
         request: TtsRequest(
           text: 'a' * 4097,
           voice: const TtsVoiceConfig(
+            language: 'en',
             accent: 'swahili',
             gender: TtsVoiceGender.female,
           ),
@@ -1886,6 +1930,7 @@ void main() {
         request: const TtsRequest(
           text: 'hello',
           voice: TtsVoiceConfig(
+            language: 'en',
             accent: ' ',
             gender: TtsVoiceGender.female,
           ),
@@ -1912,6 +1957,7 @@ void main() {
         request: const TtsRequest(
           text: 'hello',
           voice: TtsVoiceConfig(
+            language: 'en',
             accent: 'unknown',
             gender: TtsVoiceGender.female,
           ),

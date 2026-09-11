@@ -88,9 +88,9 @@ class TtsRequestMetadata {
 class TtsVoiceConfig {
   /// Creates a TTS voice configuration.
   const TtsVoiceConfig({
+    required this.language,
     required this.accent,
     required this.gender,
-    this.language = 'en',
     this.outputFormat = TtsOutputAudioFormat.wav,
   });
 
@@ -109,7 +109,7 @@ class TtsVoiceConfig {
     );
   }
 
-  /// Input text language code.
+  /// Required input text language code.
   final String language;
 
   /// Voice accent name.

@@ -135,10 +135,10 @@ enum SttStreamingEventType {
 class SttStreamingOptions {
   /// Creates streaming STT options.
   const SttStreamingOptions({
+    required this.language,
     this.sampleRate = 16000,
     this.bitDepth = 16,
     this.channels = 1,
-    this.language = 'en',
     this.sessionRolloverAfter = const Duration(seconds: 270),
   });
 
@@ -180,7 +180,7 @@ class SttStreamingOptions {
   /// Number of PCM input channels.
   final int channels;
 
-  /// Input language code.
+  /// Required input language code.
   final String language;
 
   /// Duration after which the SDK rolls over to a fresh session.

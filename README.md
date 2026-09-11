@@ -199,6 +199,10 @@ SDK release:
 Use the catalog constants where they fit, or pass raw documented strings when the
 service adds a value before the SDK catalog is updated.
 
+Language selection is required for all ASR/STT and TTS requests. The SDK exposes
+language as a required option so requests include the documented language field
+before they are sent.
+
 ```dart
 final sttOptions = SttUploadOptions.forLanguage(IntronLanguage.swahili);
 
@@ -470,6 +474,7 @@ final memoryUploadSource = MemoryUploadSource(
 
 final job = await client.uploadAudioFile(
   audioFile: SttAudioFile(memoryUploadSource),
+  options: SttUploadOptions.forLanguage(IntronLanguage.english),
 );
 
 expect(job.fileId, 'file-1');

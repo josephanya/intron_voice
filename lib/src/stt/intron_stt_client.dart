@@ -24,9 +24,10 @@ class IntronSttClient {
   /// Uploads an audio file for asynchronous transcription.
   Future<SttJob> uploadAudioFile({
     required SttAudioFile audioFile,
-    SttUploadOptions options = const SttUploadOptions(),
+    required SttUploadOptions options,
     IntronCancellationToken? cancellationToken,
   }) async {
+    options.validate();
     final fields = <IntronMultipartField>[
       IntronMultipartField(
         name: 'audio_file_name',
@@ -63,9 +64,10 @@ class IntronSttClient {
   /// Uploads an audio file for synchronous transcription.
   Future<SttResult> transcribeAudioFileSync({
     required SttAudioFile audioFile,
-    SttUploadOptions options = const SttUploadOptions(),
+    required SttUploadOptions options,
     IntronCancellationToken? cancellationToken,
   }) async {
+    options.validate();
     SttAudioFile.validateDuration(audioFile.duration);
 
     final response = await httpClient.sendMultipart(
@@ -225,11 +227,10 @@ class IntronSttClient {
 
   List<IntronMultipartField> _optionFields(SttUploadOptions options) {
     return <IntronMultipartField>[
-      if (options.language != null)
-        IntronMultipartField(
-          name: 'use_language_asr_input',
-          value: options.language!,
-        ),
+      IntronMultipartField(
+        name: 'use_language_asr_input',
+        value: options.language,
+      ),
       if (options.enableDiarization != null)
         IntronMultipartField(
           name: 'use_diarization',

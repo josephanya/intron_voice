@@ -1,3 +1,8 @@
+## 0.1.0
+
+* Breaking: require explicit language selection for STT upload, STT streaming,
+    and TTS voice configuration requests.
+
 ## 0.0.1
 
 Initial release of the standalone Intron Voice Dart SDK.
